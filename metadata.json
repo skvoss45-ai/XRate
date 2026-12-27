@@ -1,0 +1,6 @@
+{
+  "name": "X Rate – Games & Apps",
+  "description": "X Rate (এক্স রেট) is a modern games and apps marketplace for discovering, playing, rating, and publishing AI-built HTML5/WebGL games, web apps, PWAs, and Android APKs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

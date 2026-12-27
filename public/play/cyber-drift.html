@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Cyber Drift – X Rate</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;user-select:none;-webkit-user-select:none}
+  html,body{width:100%;height:100%;overflow:hidden;background:#0F172A;font-family:system-ui,-apple-system,sans-serif;color:#fff}
+  canvas{display:block;width:100%;height:100%;touch-action:none}
+  .hud{position:fixed;top:14px;left:16px;right:16px;display:flex;justify-content:space-between;pointer-events:none;font-variant-numeric:tabular-nums;font-weight:700;font-size:15px}
+  .hud span{background:rgba(15,23,42,.72);backdrop-filter:blur(6px);padding:6px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.14)}
+  .overlay{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:rgba(11,14,23,.88);text-align:center;padding:20px}
+  .overlay h1{font-size:clamp(28px,5vw,44px);font-weight:800}
+  .overlay p{color:#CBD5E1;font-size:14px;max-width:340px;line-height:1.5}
+  .btn{background:linear-gradient(135deg,#2563EB,#6D28D9);border:0;color:#fff;font-size:15px;font-weight:700;padding:12px 28px;border-radius:12px;cursor:pointer}
+  .hide{display:none}
+  .controls{position:fixed;bottom:16px;left:16px;right:16px;display:flex;justify-content:space-between;pointer-events:none}
+  .ctrl-btn{pointer-events:auto;width:62px;height:62px;border-radius:16px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);color:#fff;font-size:24px;display:flex;align-items:center;justify-content:center}
+  @media (min-width:900px){.controls{display:none}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud">
+  <span id="distEl">0 m</span>
+  <span id="spdEl">140 km/h</span>
+  <span id="orbEl">Orbs: 0</span>
+</div>
+<div class="controls">
+  <button class="ctrl-btn" id="leftBtn" aria-label="Steer Left">‹</button>
+  <button class="ctrl-btn" id="rightBtn" aria-label="Steer Right">›</button>
+</div>
+<div class="overlay" id="menu">
+  <h1>Cyber Drift</h1>
+  <p>Weave across the elevated glass highway, collect blue energy orbs, and outrun traffic. Use Left/Right keys or tap controls.</p>
+  <button class="btn" id="startBtn">Start Race</button>
+</div>
+<div class="overlay hide" id="over">
+  <h1>Crashed</h1>
+  <p id="summary">Distance: 0 m</p>
+  <button class="btn" id="retryBtn">Race Again</button>
+</div>
+<script>
+const canvas=document.getElementById('c'),ctx=canvas.getContext('2d');
+const distEl=document.getElementById('distEl'),spdEl=document.getElementById('spdEl'),orbEl=document.getElementById('orbEl');
+const menu=document.getElementById('menu'),over=document.getElementById('over'),summary=document.getElementById('summary');
+
+let W=0,H=0,roadW=340,roadX=0,playing=false,last=0,raf=0;
+let lane=1,targetLane=1,carX=0,scroll=0,speed=360,dist=0,orbsCount=0,spawnCd=0,orbCd=0;
+let traffic=[],orbs=[];
+
+function resize(){
+  const dpr=Math.min(window.devicePixelRatio||1,2);
+  W=window.innerWidth;H=window.innerHeight;
+  canvas.width=W*dpr;canvas.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+  roadW=Math.min(390,W-36);roadX=(W-roadW)/2;
+  if(!playing)carX=laneCenter(lane);
+}
+function laneCenter(l){return roadX+(roadW/3)*(l+0.5);}
+window.addEventListener('resize',resize);resize();
+
+function steer(d){if(!playing)return;targetLane=Math.max(0,Math.min(2,targetLane+d));}
+window.addEventListener('keydown',e=>{
+  if(e.key==='ArrowLeft'||e.key.toLowerCase()==='a'){steer(-1);e.preventDefault();}
+  if(e.key==='ArrowRight'||e.key.toLowerCase()==='d'){steer(1);e.preventDefault();}
+});
+document.getElementById('leftBtn').onpointerdown=()=>steer(-1);
+document.getElementById('rightBtn').onpointerdown=()=>steer(1);
+
+function start(){
+  lane=1;targetLane=1;carX=laneCenter(1);scroll=0;speed=340;dist=0;orbsCount=0;
+  traffic=[];orbs=[];spawnCd=0.5;orbCd=1.0;playing=true;
+  menu.classList.add('hide');over.classList.add('hide');last=performance.now();
+  cancelAnimationFrame(raf);raf=requestAnimationFrame(loop);
+}
+document.getElementById('startBtn').onclick=start;
+document.getElementById('retryBtn').onclick=start;
+
+function drawCar(x,y,body,accent){
+  ctx.save();ctx.translate(x,y);
+  ctx.fillStyle='rgba(0,0,0,0.35)';ctx.beginPath();ctx.roundRect(-20,-34,40,72,10);ctx.fill();
+  ctx.fillStyle=body;ctx.beginPath();ctx.roundRect(-19,-36,38,70,10);ctx.fill();
+  ctx.fillStyle='#0F172A';ctx.beginPath();ctx.roundRect(-14,-16,28,28,6);ctx.fill();
+  ctx.fillStyle=accent;ctx.fillRect(-15,-34,9,5);ctx.fillRect(6,-34,9,5);
+  ctx.fillStyle='#F43F5E';ctx.fillRect(-14,29,8,4);ctx.fillRect(6,29,8,4);
+  ctx.restore();
+}
+
+function loop(now){
+  const dt=Math.min((now-last)/1000,0.05);last=now;
+  // background twilight
+  const bg=ctx.createLinearGradient(0,0,0,H);
+  bg.addColorStop(0,'#1E1B4B');bg.addColorStop(1,'#0F172A');
+  ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+
+  // road deck
+  ctx.fillStyle='#1E293B';ctx.fillRect(roadX,0,roadW,H);
+  ctx.fillStyle='#6D28D9';ctx.fillRect(roadX-6,0,6,H);ctx.fillRect(roadX+roadW,0,6,H);
+
+  if(playing){
+    speed=Math.min(760,speed+dt*16);
+    dist+=speed*dt*0.09;
+    scroll=(scroll+speed*dt)%64;
+    carX+=(laneCenter(targetLane)-carX)*Math.min(1,dt*14);
+
+    spawnCd-=dt;
+    if(spawnCd<=0){
+      spawnCd=Math.max(0.45,1.05-(speed-340)/700);
+      const l=Math.floor(Math.random()*3);
+      traffic.push({lane:l,y:-60,speed:speed*0.42+Math.random()*70,color:['#475569','#6366F1','#334155'][Math.floor(Math.random()*3)]});
+    }
+    orbCd-=dt;
+    if(orbCd<=0){
+      orbCd=1.35;
+      orbs.push({lane:Math.floor(Math.random()*3),y:-30});
+    }
+  }
+
+  // lane markings
+  ctx.fillStyle='rgba(226,232,240,0.28)';
+  for(let y=-64;y<H+64;y+=64){
+    ctx.fillRect(roadX+roadW/3-2,y+scroll,4,32);
+    ctx.fillRect(roadX+(roadW*2)/3-2,y+scroll,4,32);
+  }
+
+  const carY=H*0.77;
+  // orbs
+  for(let i=orbs.length-1;i>=0;i--){
+    const o=orbs[i]; if(playing)o.y+=speed*dt*0.8;
+    const ox=laneCenter(o.lane);
+    ctx.fillStyle='#0EA5E9';ctx.beginPath();ctx.arc(ox,o.y,11,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#E0F2FE';ctx.beginPath();ctx.arc(ox-3,o.y-3,4,0,Math.PI*2);ctx.fill();
+    if(playing&&Math.abs(ox-carX)<30&&Math.abs(o.y-carY)<44){orbsCount++;dist+=25;orbs.splice(i,1);continue;}
+    if(o.y>H+40)orbs.splice(i,1);
+  }
+
+  // traffic
+  for(let i=traffic.length-1;i>=0;i--){
+    const t=traffic[i]; if(playing)t.y+=(speed-t.speed)*dt;
+    const tx=laneCenter(t.lane);
+    drawCar(tx,t.y,t.color,'#FBBF24');
+    if(playing&&Math.abs(tx-carX)<32&&Math.abs(t.y-carY)<60){
+      const finalPts=Math.floor(dist)+orbsCount*10;
+      playing=false;summary.textContent='Score: '+finalPts+' · Distance: '+Math.floor(dist)+' m · Orbs: '+orbsCount;over.classList.remove('hide');
+      try{window.parent.postMessage({type:'XRATE_SCORE',score:finalPts},window.location.origin);}catch{}
+    }
+    if(t.y>H+80)traffic.splice(i,1);
+  }
+
+  drawCar(carX,carY,'#FFFFFF','#38BDF8');
+  distEl.textContent=Math.floor(dist)+' m';
+  spdEl.textContent=Math.floor(speed*0.42)+' km/h';
+  orbEl.textContent='Orbs: '+orbsCount;
+  raf=requestAnimationFrame(loop);
+}
+raf=requestAnimationFrame(loop);
+</script>
+</body>
+</html>

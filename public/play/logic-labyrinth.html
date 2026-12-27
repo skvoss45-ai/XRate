@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Logic Labyrinth – X Rate</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;user-select:none}
+  html,body{height:100%;background:linear-gradient(145deg,#F5F3FF 0%,#EFF6FF 100%);font-family:system-ui,-apple-system,sans-serif;color:#101323;display:flex;align-items:center;justify-content:center;padding:16px}
+  .wrap{width:100%;max-width:400px;background:#fff;border:1px solid #E2E8F0;border-radius:24px;padding:22px;box-shadow:0 20px 50px rgba(79,70,229,.12)}
+  .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+  h1{font-size:20px;font-weight:800}
+  .stats{display:flex;gap:12px;font-size:13px;font-weight:600;color:#475569;font-variant-numeric:tabular-nums}
+  .board{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;background:#F1F5F9;padding:10px;border-radius:16px;aspect-ratio:1/1}
+  .tile{border:0;border-radius:12px;font-size:22px;font-weight:800;cursor:pointer;transition:transform .12s ease,background .15s ease;color:#fff;background:linear-gradient(135deg,#6D28D9,#2563EB);box-shadow:0 4px 10px rgba(79,70,229,.25)}
+  .tile.ok{background:linear-gradient(135deg,#0EA5E9,#2563EB)}
+  .tile:active{transform:scale(.95)}
+  .empty{background:transparent;box-shadow:none;cursor:default}
+  .actions{display:flex;gap:10px;margin-top:16px}
+  .btn{flex:1;padding:11px;border-radius:12px;border:1px solid #CBD5E1;background:#fff;color:#1E293B;font-weight:700;font-size:14px;cursor:pointer}
+  .btn.pri{border:0;background:linear-gradient(135deg,#6D28D9,#2563EB);color:#fff}
+  .win{margin-top:12px;text-align:center;font-size:14px;font-weight:700;color:#5B21B6;min-height:20px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <h1>Logic Labyrinth</h1>
+    <div class="stats"><span id="movesEl">Moves: 0</span><span id="timeEl">0s</span></div>
+  </div>
+  <div class="board" id="board"></div>
+  <div class="win" id="winEl"></div>
+  <div class="actions">
+    <button class="btn pri" id="shuffleBtn">Shuffle Board</button>
+    <button class="btn" id="solveHintBtn">Almost Solved</button>
+  </div>
+</div>
+<script>
+const boardEl=document.getElementById('board'),movesEl=document.getElementById('movesEl'),timeEl=document.getElementById('timeEl'),winEl=document.getElementById('winEl');
+let tiles=[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,0],moves=0,secs=0,timer=null;
+
+function startTimer(){clearInterval(timer);secs=0;timeEl.textContent='0s';timer=setInterval(()=>{secs++;timeEl.textContent=secs+'s';},1000);}
+function isSolved(){return tiles.every((v,i)=>i===15?v===0:v===i+1);}
+function render(){
+  boardEl.innerHTML='';
+  tiles.forEach((v,idx)=>{
+    const btn=document.createElement('button');
+    if(v===0){btn.className='tile empty';btn.disabled=true;}
+    else{
+      btn.className='tile'+(v===idx+1?' ok':'');
+      btn.textContent=String(v);
+      btn.onclick=()=>move(idx);
+    }
+    boardEl.appendChild(btn);
+  });
+  movesEl.textContent='Moves: '+moves;
+}
+function move(idx){
+  const empty=tiles.indexOf(0);
+  const r1=Math.floor(idx/4),c1=idx%4,r2=Math.floor(empty/4),c2=empty%4;
+  if(Math.abs(r1-r2)+Math.abs(c1-c2)===1){
+    [tiles[idx],tiles[empty]]=[tiles[empty],tiles[idx]];
+    moves++;winEl.textContent='';render();
+    if(isSolved()){clearInterval(timer);const pts=Math.max(100,2000-moves*10-secs*5);winEl.textContent='Solved in '+moves+' moves ('+secs+'s) · Score: '+pts;try{window.parent.postMessage({type:'XRATE_SCORE',score:pts},window.location.origin);}catch{}}
+  }
+}
+function shuffle(steps=80){
+  tiles=[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,0];
+  let last=-1;
+  for(let i=0;i<steps;i++){
+    const e=tiles.indexOf(0),r=Math.floor(e/4),c=e%4,n=[];
+    if(r>0)n.push(e-4);if(r<3)n.push(e+4);if(c>0)n.push(e-1);if(c<3)n.push(e+1);
+    const pick=n.filter(x=>x!==last);
+    const choice=pick[Math.floor(Math.random()*pick.length)];
+    last=e;[tiles[e],tiles[choice]]=[tiles[choice],tiles[e]];
+  }
+  moves=0;winEl.textContent='';startTimer();render();
+}
+document.getElementById('shuffleBtn').onclick=()=>shuffle(90);
+document.getElementById('solveHintBtn').onclick=()=>shuffle(4);
+shuffle(48);
+</script>
+</body>
+</html>

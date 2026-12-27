@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>Starbound Arena — X Rate</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+    body {
+      background: radial-gradient(circle at 50% 25%, #3b1d78 0%, #111530 60%, #070914 100%);
+      color: #fff; font-family: system-ui, -apple-system, sans-serif;
+      height: 100vh; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+    .hud {
+      position: fixed; top: 14px; left: 16px; right: 16px; display: flex; justify-content: space-between; align-items: center;
+      pointer-events: none; font-weight: 800; font-size: 14px; text-shadow: 0 2px 10px rgba(0,0,0,.6);
+    }
+    .pill { background: rgba(15,23,42,.65); border: 1px solid rgba(167,139,250,.4); padding: 7px 14px; border-radius: 999px; backdrop-filter: blur(8px); }
+    .overlay {
+      position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      background: rgba(7,9,20,.72); backdrop-filter: blur(6px); text-align: center; padding: 24px; gap: 12px;
+    }
+    h1 { font-size: 28px; background: linear-gradient(90deg,#c4b5fd,#38bdf8); -webkit-background-clip: text; color: transparent; }
+    p { font-size: 14px; color: #cbd5e1; max-width: 320px; line-height: 1.5; }
+    button {
+      margin-top: 8px; padding: 12px 28px; border: 0; border-radius: 999px; font-weight: 800; font-size: 15px;
+      color: #fff; background: linear-gradient(90deg,#7c3aed,#2563eb); cursor: pointer;
+      box-shadow: 0 10px 28px rgba(124,58,237,.45);
+    }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div class="pill">Score: <span id="score">0</span></div>
+    <div class="pill">Best: <span id="best">0</span></div>
+  </div>
+  <canvas id="c"></canvas>
+  <div class="overlay" id="ov">
+    <h1>Starbound Arena</h1>
+    <p>Move your sky-knight with touch or mouse/keys. Catch glowing crystal stars and dodge crimson meteors!</p>
+    <button id="startBtn">Play Now</button>
+  </div>
+  <script>
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const bestEl = document.getElementById('best');
+    const ov = document.getElementById('ov');
+    const startBtn = document.getElementById('startBtn');
+    let w, h, raf, running = false, score = 0, best = Number(localStorage.getItem('xr_sb_best') || 0);
+    bestEl.textContent = best;
+    const player = { x: 0, y: 0, r: 18, vx: 0 };
+    let orbs = [], hazards = [], stars = [], spawnT = 0, hazT = 0;
+
+    function resize() {
+      w = canvas.width = window.innerWidth;
+      h = canvas.height = window.innerHeight;
+      if (!running) { player.x = w / 2; player.y = h - 90; }
+      stars = Array.from({ length: 65 }, () => ({ x: Math.random() * w, y: Math.random() * h, s: Math.random() * 2 + 0.5, v: Math.random() * 1.2 + 0.3 }));
+    }
+    window.addEventListener('resize', resize); resize();
+
+    function moveTo(cx) { player.x = Math.max(player.r + 8, Math.min(w - player.r - 8, cx)); }
+    window.addEventListener('pointermove', (e) => { if (running) moveTo(e.clientX); });
+    window.addEventListener('touchmove', (e) => { if (running && e.touches[0]) moveTo(e.touches[0].clientX); }, { passive: true });
+    const keys = {};
+    window.addEventListener('keydown', (e) => keys[e.key] = true);
+    window.addEventListener('keyup', (e) => keys[e.key] = false);
+
+    function start() {
+      score = 0; orbs = []; hazards = []; spawnT = 0; hazT = 0;
+      player.x = w / 2; player.y = h - 90;
+      scoreEl.textContent = '0';
+      ov.style.display = 'none';
+      running = true;
+      cancelAnimationFrame(raf);
+      loop();
+    }
+    startBtn.addEventListener('click', start);
+
+    function end() {
+      running = false;
+      if (score > best) { best = score; localStorage.setItem('xr_sb_best', String(best)); bestEl.textContent = best; }
+      try { window.parent.postMessage({ type: 'XRATE_SCORE', score: score }, window.location.origin); } catch {}
+      ov.querySelector('h1').textContent = 'Score: ' + score;
+      ov.querySelector('p').textContent = 'Best: ' + best + ' — Tap below to fly through the citadel arena again!';
+      startBtn.textContent = 'Play Again';
+      ov.style.display = 'flex';
+    }
+
+    function loop() {
+      ctx.clearRect(0, 0, w, h);
+      stars.forEach(s => {
+        s.y += s.v; if (s.y > h) { s.y = 0; s.x = Math.random() * w; }
+        ctx.fillStyle = 'rgba(226,232,240,.6)';
+        ctx.fillRect(s.x, s.y, s.s, s.s);
+      });
+      if (keys.ArrowLeft || keys.a || keys.A) moveTo(player.x - 8);
+      if (keys.ArrowRight || keys.d || keys.D) moveTo(player.x + 8);
+
+      spawnT++; hazT++;
+      if (spawnT > 34) { spawnT = 0; orbs.push({ x: Math.random() * (w - 40) + 20, y: -20, r: 11, v: 3.4 + Math.min(4, score * 0.04) }); }
+      if (hazT > Math.max(24, 58 - Math.floor(score / 8))) { hazT = 0; hazards.push({ x: Math.random() * (w - 40) + 20, y: -24, r: 14 + Math.random() * 6, v: 4.2 + Math.min(5, score * 0.05) }); }
+
+      // Player ship
+      const g = ctx.createRadialGradient(player.x, player.y, 4, player.x, player.y, player.r + 14);
+      g.addColorStop(0, '#38bdf8'); g.addColorStop(1, 'rgba(56,189,248,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(player.x, player.y, player.r + 14, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#e0f2fe'; ctx.beginPath();
+      ctx.moveTo(player.x, player.y - 22); ctx.lineTo(player.x - 16, player.y + 14); ctx.lineTo(player.x + 16, player.y + 14); ctx.closePath(); ctx.fill();
+
+      for (let i = orbs.length - 1; i >= 0; i--) {
+        const o = orbs[i]; o.y += o.v;
+        ctx.fillStyle = '#facc15'; ctx.shadowColor = '#facc15'; ctx.shadowBlur = 12;
+        ctx.beginPath(); ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
+        if (Math.hypot(o.x - player.x, o.y - player.y) < o.r + player.r) {
+          score += 5; scoreEl.textContent = String(score); orbs.splice(i, 1);
+        } else if (o.y > h + 30) orbs.splice(i, 1);
+      }
+
+      for (let i = hazards.length - 1; i >= 0; i--) {
+        const z = hazards[i]; z.y += z.v;
+        ctx.fillStyle = '#ef4444'; ctx.shadowColor = '#f43f5e'; ctx.shadowBlur = 14;
+        ctx.beginPath(); ctx.arc(z.x, z.y, z.r, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
+        if (Math.hypot(z.x - player.x, z.y - player.y) < z.r + player.r - 5) { end(); return; }
+        if (z.y > h + 40) hazards.splice(i, 1);
+      }
+      if (running) raf = requestAnimationFrame(loop);
+    }
+  </script>
+</body>
+</html>

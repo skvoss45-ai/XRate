@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Noor Quiz Companion — X Rate</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(135deg, #ecfdf5 0%, #e0f2fe 50%, #f3e8ff 100%);
+      color: #0f172a;
+      padding: 16px;
+    }
+    .card {
+      width: 100%;
+      max-width: 460px;
+      background: rgba(255,255,255,0.94);
+      border: 1px solid rgba(109,40,217,0.14);
+      border-radius: 24px;
+      padding: 24px;
+      box-shadow: 0 20px 50px rgba(15,23,42,0.08);
+    }
+    .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; font-size: 13px; font-weight: 700; color: #059669; }
+    h1 { font-size: 20px; font-weight: 800; margin-bottom: 18px; line-height: 1.45; }
+    .opts { display: grid; gap: 10px; }
+    button.opt {
+      text-align: left;
+      padding: 14px 16px;
+      border-radius: 14px;
+      border: 1.5px solid #e2e8f0;
+      background: #f8fafc;
+      font-size: 15px;
+      font-weight: 600;
+      color: #0f172a;
+      cursor: pointer;
+      transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+    button.opt:hover { border-color: #6d28d9; background: #f5f3ff; }
+    button.opt.correct { background: #d1fae5; border-color: #10b981; color: #065f46; }
+    button.opt.wrong { background: #fee2e2; border-color: #ef4444; color: #991b1b; }
+    .footer { margin-top: 18px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .btn {
+      padding: 11px 20px;
+      border: none;
+      border-radius: 999px;
+      background: linear-gradient(135deg, #6d28d9, #2563eb);
+      color: #fff;
+      font-weight: 700;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    .center { text-align: center; }
+    .score-big { font-size: 48px; font-weight: 900; color: #6d28d9; margin: 12px 0; }
+  </style>
+</head>
+<body>
+  <div class="card" id="app"></div>
+  <script>
+    const questions = [
+      { q: 'ইসলামের প্রথম স্তম্ভ কোনটি?', opts: ['নামাজ', 'কালেমা / ঈমান', 'রোজা', 'যাকাত'], a: 1 },
+      { q: 'পবিত্র কোরআনে মোট কয়টি সূরা রয়েছে?', opts: ['১১০টি', '১১২টি', '১১৪টি', '১২০টি'], a: 2 },
+      { q: 'কোন মাসে পবিত্র কোরআন নাজিল শুরু হয়?', opts: ['শাবান', 'রমজান', 'মহররম', 'রবিউল আউয়াল'], a: 1 },
+      { q: 'মদিনা হিজরতের পর প্রথম নির্মিত মসজিদ কোনটি?', opts: ['মসজিদে কুবা', 'মসজিদে আকসা', 'মসজিদে নবী', 'মসজিদে হারাম'], a: 0 },
+      { q: 'কোরআনের সবচেয়ে বড় সূরা কোনটি?', opts: ['সূরা ইয়াসিন', 'সূরা বাকারা', 'সূরা মুলক', 'সূরা কাহাফ'], a: 1 },
+      { q: 'কোন ফেরেশতা ওহী নিয়ে আসতেন?', opts: ['মিকাইল (আ.)', 'ইসরাফিল (আ.)', 'জিবরাইল (আ.)', 'আজরাইল (আ.)'], a: 2 },
+    ];
+    let idx = 0, score = 0, answered = false;
+    const app = document.getElementById('app');
+
+    function render() {
+      if (idx >= questions.length) {
+        try { window.parent.postMessage({ type: 'XRATE_SCORE', score: score * 100 }, window.location.origin); } catch {}
+        app.innerHTML = `<div class="center">
+          <p style="font-weight:700;color:#059669">X Rate · Noor Quiz</p>
+          <div class="score-big">${score} / ${questions.length}</div>
+          <p style="margin-bottom:20px;color:#475569;font-size:15px">দারুণ খেলেছ! আবার চেষ্টা করে সব উত্তর ঠিক করো।</p>
+          <button class="btn" onclick="idx=0;score=0;answered=false;render()">আবার খেলো</button>
+        </div>`;
+        return;
+      }
+      const item = questions[idx];
+      app.innerHTML = `
+        <div class="top"><span>X Rate · Noor Quiz</span><span>${idx + 1} / ${questions.length} · স্কোর ${score}</span></div>
+        <h1>${item.q}</h1>
+        <div class="opts">${item.opts.map((o, i) => `<button class="opt" id="o-${i}" onclick="pick(${i})">${o}</button>`).join('')}</div>
+        <div class="footer"><span style="font-size:12px;color:#64748b" id="msg">সঠিক উত্তরটি বেছে নাও</span><button class="btn" id="nextBtn" style="display:none" onclick="idx++;answered=false;render()">পরের প্রশ্ন →</button></div>
+      `;
+    }
+
+    function pick(i) {
+      if (answered) return;
+      answered = true;
+      const correct = questions[idx].a;
+      document.getElementById(`o-${correct}`).classList.add('correct');
+      if (i === correct) {
+        score++;
+        document.getElementById('msg').textContent = 'মাশাআল্লাহ! সঠিক উত্তর।';
+      } else {
+        document.getElementById(`o-${i}`).classList.add('wrong');
+        document.getElementById('msg').textContent = 'সঠিক উত্তরটি সবুজ রঙে দেখানো হয়েছে।';
+      }
+      document.getElementById('nextBtn').style.display = 'inline-block';
+    }
+    render();
+  </script>
+</body>
+</html>

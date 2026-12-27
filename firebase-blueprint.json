@@ -1,0 +1,344 @@
+{
+  "entities": {
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Editable platform branding, theme colors, hero banner, homepage section visibility, and social links.",
+      "type": "object",
+      "properties": {
+        "brandName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "logoText": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "logoSubtitle": { "type": "string", "maxLength": 80 },
+        "logoUrl": { "type": "string", "maxLength": 1024 },
+        "faviconUrl": { "type": "string", "maxLength": 1024 },
+        "description": { "type": "string", "maxLength": 400 },
+        "primaryColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "secondaryColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "heroTitle": { "type": "string", "maxLength": 120 },
+        "heroSubtitle": { "type": "string", "maxLength": 280 },
+        "heroImageUrl": { "type": "string", "maxLength": 1024 },
+        "heroGameId": { "type": "string", "maxLength": 128 },
+        "heroCtaText": { "type": "string", "maxLength": 40 },
+        "maintenanceMode": { "type": "boolean" },
+        "contactEmail": { "type": "string", "maxLength": 160 },
+        "footerNote": { "type": "string", "maxLength": 240 },
+        "sections": { "type": "object" },
+        "socialLinks": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["brandName", "logoText", "primaryColor", "secondaryColor", "maintenanceMode", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Editable game and application category.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]+$" },
+        "type": { "type": "string", "enum": ["game", "app", "both"] },
+        "description": { "type": "string", "maxLength": 240 },
+        "iconName": { "type": "string", "maxLength": 40 },
+        "order": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "slug", "type", "order", "createdAt", "updatedAt"]
+    },
+    "CatalogItem": {
+      "title": "CatalogItem",
+      "description": "Published or draft game or application listing.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "itemType": { "type": "string", "enum": ["game", "app"] },
+        "publishMethod": { "type": "string", "enum": ["html5", "webgl", "hosted_url", "embed", "web_app", "pwa", "apk", "external"] },
+        "shortDescription": { "type": "string", "maxLength": 220 },
+        "fullDescription": { "type": "string", "maxLength": 4000 },
+        "developerName": { "type": "string", "maxLength": 80 },
+        "developerId": { "type": "string", "maxLength": 128 },
+        "aiToolOrigin": { "type": "string", "maxLength": 48 },
+        "categoryId": { "type": "string", "maxLength": 128 },
+        "categoryName": { "type": "string", "maxLength": 48 },
+        "tags": { "type": "array" },
+        "supportedDevices": { "type": "array" },
+        "thumbnailUrl": { "type": "string", "maxLength": 180000 },
+        "logoUrl": { "type": "string", "maxLength": 180000 },
+        "coverUrl": { "type": "string", "maxLength": 180000 },
+        "screenshots": { "type": "array" },
+        "launchUrl": { "type": "string", "maxLength": 1024 },
+        "downloadUrl": { "type": "string", "maxLength": 1024 },
+        "fileSizeLabel": { "type": "string", "maxLength": 32 },
+        "versionLabel": { "type": "string", "maxLength": 32 },
+        "releaseStatus": { "type": "string", "enum": ["live", "beta", "coming_soon"] },
+        "published": { "type": "boolean" },
+        "featured": { "type": "boolean" },
+        "isRecommended": { "type": "boolean" },
+        "fallbackTheme": { "type": "string", "maxLength": 32 },
+        "releaseDate": { "type": "string", "maxLength": 32 },
+        "avgRating": { "type": "number" },
+        "ratingCount": { "type": "number" },
+        "likesCount": { "type": "number" },
+        "favoritesCount": { "type": "number" },
+        "totalPlays": { "type": "number" },
+        "activePlayers": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "slug", "itemType", "publishMethod", "shortDescription", "developerName", "categoryId", "categoryName", "releaseStatus", "published", "featured", "avgRating", "ratingCount", "likesCount", "favoritesCount", "totalPlays", "createdAt", "updatedAt"]
+    },
+    "UserPublic": {
+      "title": "UserPublic",
+      "description": "Public non-PII user profile fields.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "photoUrl": { "type": "string", "maxLength": 1024 },
+        "role": { "type": "string", "enum": ["user", "moderator", "admin", "owner"] },
+        "suspended": { "type": "boolean" },
+        "xp": { "type": "number" },
+        "level": { "type": "number" },
+        "totalTimeSeconds": { "type": "number" },
+        "gamesPlayedCount": { "type": "number" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "displayName", "role", "suspended", "joinedAt", "updatedAt"]
+    },
+    "GameScore": {
+      "title": "GameScore",
+      "description": "Per-game personal best score record for separate per-game leaderboards.",
+      "type": "object",
+      "properties": {
+        "itemId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "photoUrl": { "type": "string", "maxLength": 1024 },
+        "level": { "type": "number" },
+        "bestScore": { "type": "number" },
+        "lastScore": { "type": "number" },
+        "playsCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["itemId", "userId", "displayName", "level", "bestScore", "lastScore", "playsCount", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Isolated private PII and user preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 180 },
+        "emailVerified": { "type": "boolean" },
+        "notifNewGames": { "type": "boolean" },
+        "notifFeatured": { "type": "boolean" },
+        "notifAccount": { "type": "boolean" },
+        "themePref": { "type": "string", "enum": ["light", "dark"] },
+        "recentSearches": { "type": "array" },
+        "lastReadNotifMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "emailVerified", "notifNewGames", "notifFeatured", "notifAccount", "themePref", "updatedAt"]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "RBAC role and granular permission assignment managed by the Owner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 180 },
+        "role": { "type": "string", "enum": ["owner", "admin", "moderator"] },
+        "permissions": { "type": "object" },
+        "grantedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "permissions", "grantedBy", "createdAt", "updatedAt"]
+    },
+    "Like": {
+      "title": "Like",
+      "description": "Per-user item like preventing duplicates via composite ID.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "itemId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "itemId", "createdAt"]
+    },
+    "Favorite": {
+      "title": "Favorite",
+      "description": "Per-user saved favorite item preventing duplicates via composite ID.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "itemId": { "type": "string", "maxLength": 128 },
+        "itemType": { "type": "string", "enum": ["game", "app"] },
+        "title": { "type": "string", "maxLength": 80 },
+        "thumbnailUrl": { "type": "string", "maxLength": 1024 },
+        "categoryName": { "type": "string", "maxLength": 48 },
+        "fallbackTheme": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "itemId", "itemType", "title", "categoryName", "createdAt"]
+    },
+    "Rating": {
+      "title": "Rating",
+      "description": "Single active 1-5 star rating per user per item.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "itemId": { "type": "string", "maxLength": 128 },
+        "stars": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "itemId", "stars", "createdAt", "updatedAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "User review and rating comment for a game or app.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 48 },
+        "userPhotoUrl": { "type": "string", "maxLength": 1024 },
+        "itemId": { "type": "string", "maxLength": 128 },
+        "itemTitle": { "type": "string", "maxLength": 80 },
+        "stars": { "type": "number" },
+        "comment": { "type": "string", "maxLength": 1200 },
+        "likesCount": { "type": "number" },
+        "reportedCount": { "type": "number" },
+        "hidden": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "username", "itemId", "stars", "comment", "likesCount", "reportedCount", "hidden", "createdAt", "updatedAt"]
+    },
+    "ReviewLike": {
+      "title": "ReviewLike",
+      "description": "Per-user helpful vote on a review.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "reviewId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "reviewId", "createdAt"]
+    },
+    "PlaySession": {
+      "title": "PlaySession",
+      "description": "Real expiring active play session with heartbeat timestamp.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "itemId": { "type": "string", "maxLength": 128 },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "lastHeartbeatAt": { "type": "string", "format": "date-time" },
+        "expiresAtMs": { "type": "number" }
+      },
+      "required": ["userId", "itemId", "startedAt", "lastHeartbeatAt", "expiresAtMs"]
+    },
+    "PlayHistory": {
+      "title": "PlayHistory",
+      "description": "Private user play history record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "itemId": { "type": "string", "maxLength": 128 },
+        "itemType": { "type": "string", "enum": ["game", "app"] },
+        "title": { "type": "string", "maxLength": 80 },
+        "thumbnailUrl": { "type": "string", "maxLength": 1024 },
+        "categoryName": { "type": "string", "maxLength": 48 },
+        "fallbackTheme": { "type": "string", "maxLength": 32 },
+        "playCount": { "type": "number" },
+        "lastPlayedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "itemId", "itemType", "title", "categoryName", "playCount", "lastPlayedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Platform announcement or account notification.",
+      "type": "object",
+      "properties": {
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 100 },
+        "message": { "type": "string", "maxLength": 400 },
+        "type": { "type": "string", "enum": ["new_game", "featured", "account", "system"] },
+        "linkItemId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientUid", "title", "message", "type", "createdBy", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Community moderation report.",
+      "type": "object",
+      "properties": {
+        "reporterUid": { "type": "string", "maxLength": 128 },
+        "targetType": { "type": "string", "enum": ["review", "item", "user"] },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "reason": { "type": "string", "enum": ["spam", "harassment", "broken_link", "inappropriate", "copyright", "other"] },
+        "details": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["open", "resolved", "dismissed"] },
+        "resolvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterUid", "targetType", "targetId", "reason", "details", "status", "createdAt", "updatedAt"]
+    },
+    "ContactMessage": {
+      "title": "ContactMessage",
+      "description": "Submitted support or contact inquiry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 5, "maxLength": 1500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "email", "subject", "message", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable append-only administrative activity log.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 180 },
+        "actorRole": { "type": "string", "enum": ["owner", "admin", "moderator"] },
+        "action": { "type": "string", "maxLength": 64 },
+        "targetType": { "type": "string", "maxLength": 48 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorEmail", "actorRole", "action", "targetType", "targetId", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/site_settings/{settingId}": { "schema": { "$ref": "#/entities/SiteSettings" }, "description": "Singleton platform branding and configuration document." },
+    "/categories/{categoryId}": { "schema": { "$ref": "#/entities/Category" }, "description": "Editable game and app categories." },
+    "/items/{itemId}": { "schema": { "$ref": "#/entities/CatalogItem" }, "description": "Published and draft games and applications." },
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserPublic" }, "description": "Public non-PII user profiles." },
+    "/users_private/{userId}": { "schema": { "$ref": "#/entities/UserPrivate" }, "description": "Isolated private user PII and notification/theme preferences." },
+    "/admin_roles/{uid}": { "schema": { "$ref": "#/entities/AdminRole" }, "description": "Role-based access control source of truth." },
+    "/likes/{likeId}": { "schema": { "$ref": "#/entities/Like" }, "description": "Composite-keyed likes preventing duplicates." },
+    "/favorites/{favId}": { "schema": { "$ref": "#/entities/Favorite" }, "description": "Composite-keyed favorites preventing duplicates." },
+    "/ratings/{ratingId}": { "schema": { "$ref": "#/entities/Rating" }, "description": "Composite-keyed 1-5 star ratings." },
+    "/reviews/{reviewId}": { "schema": { "$ref": "#/entities/Review" }, "description": "Community reviews and moderation metadata." },
+    "/review_likes/{rlId}": { "schema": { "$ref": "#/entities/ReviewLike" }, "description": "Helpful votes on reviews." },
+    "/play_sessions/{sessionId}": { "schema": { "$ref": "#/entities/PlaySession" }, "description": "Active play sessions with expiring heartbeats." },
+    "/play_history/{historyId}": { "schema": { "$ref": "#/entities/PlayHistory" }, "description": "Per-user played items history." },
+    "/notifications/{notifId}": { "schema": { "$ref": "#/entities/Notification" }, "description": "Announcements and user notifications." },
+    "/reports/{reportId}": { "schema": { "$ref": "#/entities/Report" }, "description": "Submitted abuse/moderation reports." },
+    "/contact_messages/{msgId}": { "schema": { "$ref": "#/entities/ContactMessage" }, "description": "Contact form inquiries." },
+    "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Append-only owner/admin action audit trail." },
+    "/game_scores/{scoreId}": { "schema": { "$ref": "#/entities/GameScore" }, "description": "Per-game best score leaderboards indexed by itemId and userId." }
+  }
+}
