@@ -48,6 +48,7 @@ export const AuthModal: React.FC = () => {
   const [infoMsg, setInfoMsg] = useState('');
   const [showBrowserTip, setShowBrowserTip] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [copiedDomain, setCopiedDomain] = useState(false);
 
   if (!authPromptOpen || typeof document === 'undefined') return null;
 
@@ -72,6 +73,24 @@ export const AuthModal: React.FC = () => {
           : 'Please copy the URL from your address bar.',
         'info',
       );
+    }
+  };
+
+  const handleCopyDomain = async () => {
+    const host = window.location.hostname || '';
+    if (!host) return;
+    try {
+      await navigator.clipboard.writeText(host);
+      setCopiedDomain(true);
+      showToast(
+        lang === 'bn'
+          ? `"${host}" কপি হয়েছে! এখন Firebase Authorized domains-এ পেস্ট করো।`
+          : `Copied "${host}"! Paste it into Firebase Authorized domains.`,
+        'success',
+      );
+      window.setTimeout(() => setCopiedDomain(false), 2600);
+    } catch {
+      showToast(host, 'info');
     }
   };
 
@@ -394,8 +413,22 @@ export const AuthModal: React.FC = () => {
             )}
 
             {errorMsg && (
-              <div className="rounded-xl bg-red-500/18 border border-red-400/45 px-3 py-2.5 text-xs font-medium text-red-100 leading-relaxed">
-                {errorMsg}
+              <div className="rounded-xl bg-red-500/18 border border-red-400/45 px-3 py-2.5 text-xs font-medium text-red-100 leading-relaxed space-y-2">
+                <p>{errorMsg}</p>
+                {errorMsg.includes('Authorized Domains') || errorMsg.includes('Authorized domains') ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyDomain()}
+                    className="xr-btn-press inline-flex items-center gap-1.5 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 px-2.5 py-1 text-[11px] font-bold text-white transition"
+                  >
+                    {copiedDomain ? <Check className="h-3 w-3 text-emerald-300" /> : <Copy className="h-3 w-3" />}
+                    <span>
+                      {copiedDomain
+                        ? lang === 'bn' ? 'ডোমেইন কপি হয়েছে!' : 'Domain copied!'
+                        : lang === 'bn' ? `ডোমেইন কপি করো (${window.location.hostname})` : `Copy ${window.location.hostname}`}
+                    </span>
+                  </button>
+                ) : null}
               </div>
             )}
             {infoMsg && (

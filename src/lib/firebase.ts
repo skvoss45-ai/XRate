@@ -10,12 +10,45 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+} from 'firebase/firestore';
 import { getDownloadURL, getStorage, ref as storageRef, uploadBytes } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+function createResilientFirestore() {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalAutoDetectLongPolling: true,
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      firebaseConfig.firestoreDatabaseId,
+    );
+  } catch {
+    try {
+      return initializeFirestore(
+        app,
+        { experimentalAutoDetectLongPolling: true },
+        firebaseConfig.firestoreDatabaseId,
+      );
+    } catch {
+      return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    }
+  }
+}
+
+export const db = createResilientFirestore();
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
@@ -157,9 +190,10 @@ export function getFriendlyAuthErrorMessage(error: unknown, lang: 'bn' | 'en' = 
       : 'Google popup sign-in is not supported in this in-app browser. Open this site in Chrome/Safari, or use Email Sign-Up below.';
   }
   if (hay.includes('unauthorized-domain')) {
+    const host = typeof window !== 'undefined' && window.location.hostname ? window.location.hostname : '';
     return lang === 'bn'
-      ? 'এই ডোমেইনটি এখনো Firebase Authorized Domains-এ যোগ করা হয়নি। Firebase Console → Authentication → Settings → Authorized domains-এ এই সাইটের ডোমেইনটি যোগ করুন।'
-      : 'This domain is not authorized for Firebase sign-in yet. Add this hostname in Firebase Console → Authentication → Settings → Authorized domains.';
+      ? `এই ডোমেইনটি${host ? ` (${host})` : ''} এখনো Firebase Authorized Domains-এ যোগ করা হয়নি। Firebase Console → Authentication → Settings → Authorized domains-এ "${host || 'এই ডোমেইনটি'}" যোগ করুন — সাথে সাথেই ঠিক হয়ে যাবে!`
+      : `This domain${host ? ` (${host})` : ''} is not authorized for Firebase sign-in yet. Add "${host || 'this domain'}" in Firebase Console → Authentication → Settings → Authorized domains.`;
   }
   if (hay.includes('popup-closed-by-user')) {
     return lang === 'bn'
@@ -269,6 +303,21 @@ export interface FirestoreErrorInfo {
       email?: string | null;
     }[];
   };
+}
+
+export function isFirestoreOfflineError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '').toLowerCase()
+      : '';
+  const msg = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
+  if (code === 'unavailable') return true;
+  return (
+    msg.includes('client is offline') ||
+    msg.includes('could not reach cloud firestore') ||
+    msg.includes('network-request-failed') ||
+    msg.includes('unavailable')
+  );
 }
 
 export function handleFirestoreError(

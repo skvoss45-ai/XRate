@@ -466,6 +466,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [],
   );
 
+  const hasLiveItemsRef = React.useRef(hasCachedItems);
+  useEffect(() => {
+    hasLiveItemsRef.current = !isUsingStarterPreview && items.length > 0;
+  }, [isUsingStarterPreview, items.length]);
+
   const refreshCatalog = useCallback(
     async (options?: { background?: boolean }) => {
       const silent = Boolean(options?.background);
@@ -486,7 +491,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             : DEFAULT_CATEGORIES;
 
         if (remoteSettings) setSiteSettings(remoteSettings);
-        setCategories(nextCats);
+        if (remoteCats.length > 0 || !hasLiveItemsRef.current) {
+          setCategories(nextCats);
+        }
 
         const gameOnlyRemote = remoteItems.filter((it) => it.itemType === 'game');
         if (gameOnlyRemote.length > 0) {
@@ -498,13 +505,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             items: gameOnlyRemote,
           });
         } else {
-          // Keep existing cached items only if present? If remote truly empty, show starter games cleanly
-          setItems(
-            STARTER_CATALOG_ITEMS.filter((item) => item.itemType === 'game').map((item) => ({
-              ...item,
-            })),
-          );
-          setIsUsingStarterPreview(true);
+          const firestoreResponded = Boolean(remoteSettings) || remoteCats.length > 0;
+          if (!hasLiveItemsRef.current || firestoreResponded) {
+            setItems(
+              STARTER_CATALOG_ITEMS.filter((item) => item.itemType === 'game').map((item) => ({
+                ...item,
+              })),
+            );
+            setIsUsingStarterPreview(true);
+          }
         }
       } finally {
         setDataLoading(false);
@@ -603,6 +612,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     bootFetchedRef.current = true;
     void refreshCatalog({ background: hasCachedItems });
   }, [hasCachedItems, refreshCatalog]);
+
+  // Automatically re-sync catalog and signed-in profile when internet connectivity returns
+  useEffect(() => {
+    const handleOnline = () => {
+      void refreshCatalog({ background: true });
+      if (auth.currentUser) {
+        void refreshProfile();
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [refreshCatalog, refreshProfile]);
 
   // Fetch admin catalog in background only once staff role becomes known
   useEffect(() => {

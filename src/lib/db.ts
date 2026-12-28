@@ -28,6 +28,7 @@ import {
   db,
   handleFirestoreError,
   isBootstrappedOwnerEmail,
+  isFirestoreOfflineError,
   OperationType,
 } from './firebase';
 import { moderateComment } from './commentModeration';
@@ -53,6 +54,10 @@ import type {
   UserPrivate,
   UserPublic,
 } from '../types';
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
 
 const VALID_THEME_STYLES: SiteThemeStyle[] = [
   'rainbow',
@@ -152,27 +157,37 @@ function sanitizeImageUrlField(url: string | undefined): string {
 // ---- Site Settings ----
 export async function fetchSiteSettings(): Promise<SiteSettings | null> {
   const path = 'site_settings/main';
-  try {
-    const snap = await getDoc(doc(db, 'site_settings', 'main'));
-    if (!snap.exists()) return null;
-    const data = snap.data() as Partial<SiteSettings>;
-    return {
-      ...DEFAULT_SITE_SETTINGS,
-      ...data,
-      sections: { ...DEFAULT_SITE_SETTINGS.sections, ...(data.sections ?? {}) },
-      socialLinks: { ...DEFAULT_SITE_SETTINGS.socialLinks, ...(data.socialLinks ?? {}) },
-      founderProfile: {
-        ...DEFAULT_SITE_SETTINGS.founderProfile!,
-        ...(data.founderProfile ?? {}),
-        interests:
-          Array.isArray(data.founderProfile?.interests) && data.founderProfile.interests.length > 0
-            ? data.founderProfile.interests
-            : DEFAULT_SITE_SETTINGS.founderProfile!.interests,
-      },
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const snap = await getDoc(doc(db, 'site_settings', 'main'));
+      if (!snap.exists()) return null;
+      const data = snap.data() as Partial<SiteSettings>;
+      return {
+        ...DEFAULT_SITE_SETTINGS,
+        ...data,
+        sections: { ...DEFAULT_SITE_SETTINGS.sections, ...(data.sections ?? {}) },
+        socialLinks: { ...DEFAULT_SITE_SETTINGS.socialLinks, ...(data.socialLinks ?? {}) },
+        founderProfile: {
+          ...DEFAULT_SITE_SETTINGS.founderProfile!,
+          ...(data.founderProfile ?? {}),
+          interests:
+            Array.isArray(data.founderProfile?.interests) && data.founderProfile.interests.length > 0
+              ? data.founderProfile.interests
+              : DEFAULT_SITE_SETTINGS.founderProfile!.interests,
+        },
+      };
+    } catch (error) {
+      if (isFirestoreOfflineError(error)) {
+        if (attempt === 0) {
+          await sleep(1000);
+          continue;
+        }
+        return null;
+      }
+      handleFirestoreError(error, OperationType.GET, path);
+    }
   }
+  return null;
 }
 
 export async function saveSiteSettings(
@@ -240,13 +255,23 @@ export async function saveSiteSettings(
 // ---- Categories ----
 export async function fetchCategories(): Promise<Category[]> {
   const path = 'categories';
-  try {
-    const q = query(collection(db, path), orderBy('order', 'asc'), limit(100));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Category, 'id'>) }));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const q = query(collection(db, path), orderBy('order', 'asc'), limit(100));
+      const snap = await getDocs(q);
+      return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Category, 'id'>) }));
+    } catch (error) {
+      if (isFirestoreOfflineError(error)) {
+        if (attempt === 0) {
+          await sleep(1000);
+          continue;
+        }
+        return [];
+      }
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
   }
+  return [];
 }
 
 export async function saveCategory(
@@ -304,15 +329,25 @@ export async function deleteCategory(
 // ---- Catalog Items (Games & Apps) ----
 export async function fetchItems(includeUnpublished = false): Promise<CatalogItem[]> {
   const path = 'items';
-  try {
-    const q = includeUnpublished
-      ? query(collection(db, path), limit(200))
-      : query(collection(db, path), where('published', '==', true), limit(150));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CatalogItem, 'id'>) }));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const q = includeUnpublished
+        ? query(collection(db, path), limit(200))
+        : query(collection(db, path), where('published', '==', true), limit(150));
+      const snap = await getDocs(q);
+      return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CatalogItem, 'id'>) }));
+    } catch (error) {
+      if (isFirestoreOfflineError(error)) {
+        if (attempt === 0) {
+          await sleep(1000);
+          continue;
+        }
+        return [];
+      }
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
   }
+  return [];
 }
 
 export async function fetchItemById(itemId: string): Promise<CatalogItem | null> {
@@ -441,116 +476,167 @@ export async function syncUserProfile(user: User): Promise<{
   const privRef = doc(db, 'users_private', uid);
   const roleRef = doc(db, 'admin_roles', uid);
 
-  try {
-    const [pubSnap, privSnap, roleSnap] = await Promise.all([
-      getDoc(pubRef),
-      getDoc(privRef),
-      getDoc(roleRef).catch(() => null),
-    ]);
-
-    let publicProfile: UserPublic;
-    const pendingName = consumePendingDisplayName(uid);
-    if (!pubSnap.exists()) {
-      const displayName = (pendingName || user.displayName || email.split('@')[0] || 'Player').slice(0, 80);
-      const username = (email.split('@')[0] || 'player').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 48) || 'player';
-      const initialRole = isBootstrappedOwner ? 'owner' : 'user';
-      const photoUrl = sanitizeUrlField(user.photoURL ?? '');
-      await setDoc(pubRef, {
-        uid,
-        username,
-        displayName,
-        photoUrl,
-        role: initialRole,
-        suspended: false,
-        xp: 0,
-        level: 1,
-        totalTimeSeconds: 0,
-        gamesPlayedCount: 0,
-        joinedAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      publicProfile = {
-        uid,
-        username,
-        displayName,
-        photoUrl,
-        role: initialRole,
-        suspended: false,
-        xp: 0,
-        level: 1,
-        totalTimeSeconds: 0,
-        gamesPlayedCount: 0,
-      };
-    } else {
-      publicProfile = pubSnap.data() as UserPublic;
-      // Keep original Google/account profile photo & freshly chosen signup name synced
-      const freshPhoto = sanitizeUrlField(user.photoURL ?? '');
-      const patch: Record<string, unknown> = {};
-      if (freshPhoto && !publicProfile.photoUrl) {
-        patch.photoUrl = freshPhoto;
-      }
-      if (pendingName && publicProfile.displayName !== pendingName) {
-        patch.displayName = pendingName.slice(0, 80);
-      }
-      if (Object.keys(patch).length > 0) {
-        await updateDoc(pubRef, { ...patch, updatedAt: serverTimestamp() }).catch(() => {});
-        publicProfile = {
-          ...publicProfile,
-          ...(typeof patch.photoUrl === 'string' ? { photoUrl: patch.photoUrl } : {}),
-          ...(typeof patch.displayName === 'string' ? { displayName: patch.displayName } : {}),
-        };
-      }
-    }
-
-    let privateProfile: UserPrivate;
-    if (!privSnap.exists()) {
-      await setDoc(privRef, {
-        uid,
-        email: email.slice(0, 180),
-        emailVerified: Boolean(user.emailVerified),
-        notifNewGames: true,
-        notifFeatured: true,
-        notifAccount: true,
-        themePref: 'light',
-        recentSearches: [],
-        lastReadNotifMs: 0,
-        updatedAt: serverTimestamp(),
-      });
-      privateProfile = {
-        uid,
-        email,
-        emailVerified: Boolean(user.emailVerified),
-        notifNewGames: true,
-        notifFeatured: true,
-        notifAccount: true,
-        themePref: 'light',
-        recentSearches: [],
-        lastReadNotifMs: 0,
-      };
-    } else {
-      privateProfile = privSnap.data() as UserPrivate;
-    }
-
-    let adminRole: AdminRoleRecord | null = roleSnap && roleSnap.exists() ? (roleSnap.data() as AdminRoleRecord) : null;
-
-    if (isBootstrappedOwner && !adminRole) {
-      const ownerDoc = {
-        uid,
-        email,
-        role: 'owner' as const,
-        permissions: FULL_OWNER_PERMISSIONS,
-        grantedBy: 'bootstrap',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      await setDoc(roleRef, ownerDoc);
-      adminRole = { ...ownerDoc };
-    }
-
+  const buildOfflineFallbackProfile = (fallbackName: string | null) => {
+    const displayName = (fallbackName || user.displayName || email.split('@')[0] || 'Player').slice(0, 80);
+    const username = (email.split('@')[0] || 'player').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 48) || 'player';
+    const initialRole = isBootstrappedOwner ? 'owner' : 'user';
+    const photoUrl = sanitizeUrlField(user.photoURL ?? '');
+    const publicProfile: UserPublic = {
+      uid,
+      username,
+      displayName,
+      photoUrl,
+      role: initialRole,
+      suspended: false,
+      xp: 0,
+      level: 1,
+      totalTimeSeconds: 0,
+      gamesPlayedCount: 0,
+    };
+    const privateProfile: UserPrivate = {
+      uid,
+      email,
+      emailVerified: Boolean(user.emailVerified),
+      notifNewGames: true,
+      notifFeatured: true,
+      notifAccount: true,
+      themePref: 'light',
+      recentSearches: [],
+      lastReadNotifMs: 0,
+    };
+    const adminRole: AdminRoleRecord | null = isBootstrappedOwner
+      ? {
+          uid,
+          email,
+          role: 'owner',
+          permissions: FULL_OWNER_PERMISSIONS,
+          grantedBy: 'bootstrap',
+        }
+      : null;
     return { publicProfile, privateProfile, adminRole };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
+  };
+
+  const pendingName = consumePendingDisplayName(uid);
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const [pubSnap, privSnap, roleSnap] = await Promise.all([
+        getDoc(pubRef),
+        getDoc(privRef),
+        getDoc(roleRef).catch(() => null),
+      ]);
+
+      let publicProfile: UserPublic;
+      if (!pubSnap.exists()) {
+        const displayName = (pendingName || user.displayName || email.split('@')[0] || 'Player').slice(0, 80);
+        const username = (email.split('@')[0] || 'player').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 48) || 'player';
+        const initialRole = isBootstrappedOwner ? 'owner' : 'user';
+        const photoUrl = sanitizeUrlField(user.photoURL ?? '');
+        await setDoc(pubRef, {
+          uid,
+          username,
+          displayName,
+          photoUrl,
+          role: initialRole,
+          suspended: false,
+          xp: 0,
+          level: 1,
+          totalTimeSeconds: 0,
+          gamesPlayedCount: 0,
+          joinedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        publicProfile = {
+          uid,
+          username,
+          displayName,
+          photoUrl,
+          role: initialRole,
+          suspended: false,
+          xp: 0,
+          level: 1,
+          totalTimeSeconds: 0,
+          gamesPlayedCount: 0,
+        };
+      } else {
+        publicProfile = pubSnap.data() as UserPublic;
+        // Keep original Google/account profile photo & freshly chosen signup name synced
+        const freshPhoto = sanitizeUrlField(user.photoURL ?? '');
+        const patch: Record<string, unknown> = {};
+        if (freshPhoto && !publicProfile.photoUrl) {
+          patch.photoUrl = freshPhoto;
+        }
+        if (pendingName && publicProfile.displayName !== pendingName) {
+          patch.displayName = pendingName.slice(0, 80);
+        }
+        if (Object.keys(patch).length > 0) {
+          await updateDoc(pubRef, { ...patch, updatedAt: serverTimestamp() }).catch(() => {});
+          publicProfile = {
+            ...publicProfile,
+            ...(typeof patch.photoUrl === 'string' ? { photoUrl: patch.photoUrl } : {}),
+            ...(typeof patch.displayName === 'string' ? { displayName: patch.displayName } : {}),
+          };
+        }
+      }
+
+      let privateProfile: UserPrivate;
+      if (!privSnap.exists()) {
+        await setDoc(privRef, {
+          uid,
+          email: email.slice(0, 180),
+          emailVerified: Boolean(user.emailVerified),
+          notifNewGames: true,
+          notifFeatured: true,
+          notifAccount: true,
+          themePref: 'light',
+          recentSearches: [],
+          lastReadNotifMs: 0,
+          updatedAt: serverTimestamp(),
+        });
+        privateProfile = {
+          uid,
+          email,
+          emailVerified: Boolean(user.emailVerified),
+          notifNewGames: true,
+          notifFeatured: true,
+          notifAccount: true,
+          themePref: 'light',
+          recentSearches: [],
+          lastReadNotifMs: 0,
+        };
+      } else {
+        privateProfile = privSnap.data() as UserPrivate;
+      }
+
+      let adminRole: AdminRoleRecord | null = roleSnap && roleSnap.exists() ? (roleSnap.data() as AdminRoleRecord) : null;
+
+      if (isBootstrappedOwner && !adminRole) {
+        const ownerDoc = {
+          uid,
+          email,
+          role: 'owner' as const,
+          permissions: FULL_OWNER_PERMISSIONS,
+          grantedBy: 'bootstrap',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        await setDoc(roleRef, ownerDoc);
+        adminRole = { ...ownerDoc };
+      }
+
+      return { publicProfile, privateProfile, adminRole };
+    } catch (error) {
+      if (isFirestoreOfflineError(error)) {
+        if (attempt === 0) {
+          await sleep(1200);
+          continue;
+        }
+        return buildOfflineFallbackProfile(pendingName);
+      }
+      handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
+    }
   }
+  return buildOfflineFallbackProfile(pendingName);
 }
 
 export async function updateOwnPublicProfile(

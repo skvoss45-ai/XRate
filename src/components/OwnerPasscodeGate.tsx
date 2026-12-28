@@ -24,13 +24,31 @@ export const OwnerPasscodeGate: React.FC<OwnerPasscodeGateProps> = ({ onUnlocked
   useEffect(() => {
     let active = true;
     fetch('/api/admin/status', { method: 'POST' })
-      .then((r) => r.json())
-      .then((data: { configured?: boolean }) => {
+      .then(async (r) => {
+        if (!r.ok) {
+          throw new Error(r.status === 404 ? 'static_host' : 'server_error');
+        }
+        const ct = r.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) {
+          throw new Error('static_host');
+        }
+        return (await r.json()) as { configured?: boolean };
+      })
+      .then((data) => {
         if (!active) return;
         setConfigured(Boolean(data.configured));
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (!active) return;
+        const msg = err instanceof Error ? err.message : '';
+        if (msg === 'static_host') {
+          setErrorMsg(
+            lang === 'bn'
+              ? 'এই হোস্টিংয়ে ব্যাকএন্ড সার্ভার (/api) চালু নেই — তাই ওনার পাসকোড লক ও AI বট এখানে কাজ করবে না। পুরো সাইট ওনার প্যানেলসহ চালাতে AI Studio Share লিংক অথবা Render ফ্রি ওয়েব সার্ভিস ব্যবহার করো।'
+              : 'Backend API routes (/api) are unavailable on this static host, so the Owner passcode lock and AI bot cannot run here. Use the AI Studio link or a Node host like Render.',
+          );
+          return;
+        }
         setErrorMsg(
           lang === 'bn'
             ? 'সার্ভারের সাথে সংযোগ করা যাচ্ছে না। একটু পর আবার চেষ্টা করুন।'
