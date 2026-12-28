@@ -17,6 +17,7 @@ import { XRateLoadingScreen } from './components/XRateLoadingScreen';
 import { AppProvider, useApp } from './context/AppContext';
 import { initRuntimeErrorTracker } from './lib/siteHealth';
 import { CatalogPage } from './pages/CatalogPage';
+import { ChatPage } from './pages/ChatPage';
 import { FounderProfilePage } from './pages/FounderProfilePage';
 import { HomePage } from './pages/HomePage';
 import { ItemDetailsPage } from './pages/ItemDetailsPage';
@@ -90,6 +91,8 @@ const AppShell: React.FC = () => {
         return <CatalogPage />;
       case 'leaderboard':
         return <LeaderboardPage />;
+      case 'chat':
+        return <ChatPage />;
       case 'details':
         return <ItemDetailsPage />;
       case 'play':

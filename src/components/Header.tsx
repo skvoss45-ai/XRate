@@ -9,6 +9,7 @@ import {
   Home,
   LogOut,
   Menu,
+  MessageCircle,
   Moon,
   Search,
   Settings,
@@ -269,6 +270,20 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu }) => {
               title={t.leaderboard}
             >
               <Trophy className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigate({ page: 'chat' })}
+              className={`xr-btn-press h-9 w-9 inline-flex items-center justify-center rounded-full border transition ${
+                route.page === 'chat'
+                  ? 'xr-gradient border-transparent text-white shadow-sm'
+                  : 'border-purple-200/80 dark:border-purple-700/50 bg-purple-50 dark:bg-purple-950/35 text-[var(--xr-primary)] dark:text-purple-300 hover:bg-purple-100 dark:hover:bg-purple-900/45'
+              }`}
+              aria-label={t.chat}
+              title={t.chat}
+            >
+              <MessageCircle className="h-4 w-4" />
             </button>
 
             <button

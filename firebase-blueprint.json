@@ -319,6 +319,27 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["actorUid", "actorEmail", "actorRole", "action", "targetType", "targetId", "summary", "createdAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Real-time community chat message scoped to an allowed public gaming room.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "enum": ["general", "games", "help"] },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "senderPhotoUrl": { "type": "string", "maxLength": 1024 },
+        "senderRole": { "type": "string", "enum": ["user", "moderator", "admin", "owner"] },
+        "senderLevel": { "type": "number" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "replyToName": { "type": "string", "maxLength": 60 },
+        "replyToText": { "type": "string", "maxLength": 120 },
+        "edited": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "senderUid", "senderName", "senderRole", "senderLevel", "text", "edited", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -339,6 +360,7 @@
     "/reports/{reportId}": { "schema": { "$ref": "#/entities/Report" }, "description": "Submitted abuse/moderation reports." },
     "/contact_messages/{msgId}": { "schema": { "$ref": "#/entities/ContactMessage" }, "description": "Contact form inquiries." },
     "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Append-only owner/admin action audit trail." },
-    "/game_scores/{scoreId}": { "schema": { "$ref": "#/entities/GameScore" }, "description": "Per-game best score leaderboards indexed by itemId and userId." }
+    "/game_scores/{scoreId}": { "schema": { "$ref": "#/entities/GameScore" }, "description": "Per-game best score leaderboards indexed by itemId and userId." },
+    "/chat_rooms/{roomId}/messages/{msgId}": { "schema": { "$ref": "#/entities/ChatMessage" }, "description": "Real-time public community chat messages grouped by roomId (general, games, help)." }
   }
 }

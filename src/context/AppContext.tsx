@@ -143,7 +143,7 @@ function parseRouteFromUrl(): RouteState {
   const params = new URLSearchParams(window.location.search);
   const rawPage = params.get('page') || 'home';
   const validPages: PageRoute[] = [
-    'home', 'games', 'apps', 'categories', 'trending', 'leaderboard', 'favorites', 'library',
+    'home', 'games', 'apps', 'categories', 'trending', 'leaderboard', 'chat', 'favorites', 'library',
     'search', 'section', 'details', 'play', 'profile', 'settings', 'owner',
     'founder', 'about', 'contact', 'help', 'privacy', 'terms', '404',
   ];

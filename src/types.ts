@@ -288,6 +288,25 @@ export interface ContactMessageRecord {
   createdAt?: unknown;
 }
 
+export type ChatRoomId = 'general' | 'games' | 'help';
+
+export interface ChatMessageRecord {
+  id: string;
+  roomId: ChatRoomId;
+  senderUid: string;
+  senderName: string;
+  senderPhotoUrl?: string;
+  senderRole: UserRole;
+  senderLevel: number;
+  text: string;
+  replyToId?: string;
+  replyToName?: string;
+  replyToText?: string;
+  edited: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export type PageRoute =
   | 'home'
   | 'games'
@@ -295,6 +314,7 @@ export type PageRoute =
   | 'categories'
   | 'trending'
   | 'leaderboard'
+  | 'chat'
   | 'favorites'
   | 'library'
   | 'search'

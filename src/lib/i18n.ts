@@ -8,6 +8,7 @@ export interface CopyBundle {
   categories: string;
   trending: string;
   leaderboard: string;
+  chat: string;
   favorites: string;
   history: string;
   settings: string;
@@ -119,6 +120,7 @@ export const COPY: Record<AppLang, CopyBundle> = {
     categories: 'ক্যাটাগরি',
     trending: 'ট্রেন্ডিং',
     leaderboard: 'লিডারবোর্ড',
+    chat: 'লাইভ চ্যাট',
     favorites: 'ফেভারিট',
     history: 'প্লে হিস্টোরি',
     settings: 'সেটিংস',
@@ -225,6 +227,7 @@ export const COPY: Record<AppLang, CopyBundle> = {
     categories: 'Categories',
     trending: 'Trending',
     leaderboard: 'Leaderboard',
+    chat: 'Live Chat',
     favorites: 'Favorites',
     history: 'Play History',
     settings: 'Settings',

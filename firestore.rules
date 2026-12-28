@@ -378,6 +378,40 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidChatRoomId(roomId) {
+      return roomId in ['general', 'games', 'help'];
+    }
+
+    function isSenderNotSuspended() {
+      return !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.suspended != true;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll([
+          'roomId', 'senderUid', 'senderName', 'senderRole',
+          'senderLevel', 'text', 'edited', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomId', 'senderUid', 'senderName', 'senderPhotoUrl', 'senderRole',
+          'senderLevel', 'text', 'replyToId', 'replyToName', 'replyToText',
+          'edited', 'createdAt', 'updatedAt'
+        ])
+        && isValidChatRoomId(data.roomId)
+        && data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60
+        && isOptSafeUrl(data, 'senderPhotoUrl')
+        && data.senderRole in ['user', 'moderator', 'admin', 'owner']
+        && data.senderLevel is number && data.senderLevel >= 1 && data.senderLevel <= 999
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 500
+        && isOptString(data, 'replyToId', 128)
+        && isOptString(data, 'replyToName', 60)
+        && isOptString(data, 'replyToText', 120)
+        && data.edited is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ---- Collection Rules ----
 
     match /site_settings/{settingId} {
@@ -798,6 +832,48 @@ service cloud.firestore {
           'displayName', 'photoUrl', 'level', 'bestScore', 'lastScore', 'playsCount', 'updatedAt'
         ]);
       allow delete: if isValidId(scoreId) && isSignedIn() && (existing().userId == request.auth.uid || isRoleOwner());
+    }
+
+    match /chat_rooms/{roomId} {
+      allow read, write: if false;
+
+      match /messages/{msgId} {
+        allow get: if isValidChatRoomId(roomId) && isValidId(msgId);
+        allow list: if isValidChatRoomId(roomId);
+        allow create: if isValidChatRoomId(roomId)
+          && isValidId(msgId)
+          && isSignedIn()
+          && isValidChatMessage(incoming())
+          && incoming().roomId == roomId
+          && incoming().senderUid == request.auth.uid
+          && incoming().edited == false
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isSenderNotSuspended()
+          && (
+            incoming().senderRole == 'user'
+            || (incoming().senderRole == 'owner' && isRoleOwner())
+            || (incoming().senderRole == 'admin' && isAdminOrOwner())
+            || (incoming().senderRole == 'moderator' && isStaff())
+          );
+        allow update: if isValidChatRoomId(roomId)
+          && isValidId(msgId)
+          && isSignedIn()
+          && isValidChatMessage(incoming())
+          && existing().senderUid == request.auth.uid
+          && incoming().senderUid == existing().senderUid
+          && incoming().roomId == existing().roomId
+          && incoming().senderRole == existing().senderRole
+          && incoming().createdAt == existing().createdAt
+          && incoming().edited == true
+          && incoming().updatedAt == request.time
+          && isSenderNotSuspended()
+          && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited', 'updatedAt']);
+        allow delete: if isValidChatRoomId(roomId)
+          && isValidId(msgId)
+          && isSignedIn()
+          && (existing().senderUid == request.auth.uid || hasAdminPerm('manageReviews') || isAdminOrOwner());
+      }
     }
   }
 }
