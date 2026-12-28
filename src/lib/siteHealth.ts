@@ -1,4 +1,5 @@
-import type { CatalogItem, Category, SiteSettings } from '../types';
+import type { CatalogItem, Category, SeasonEffect, SiteSettings } from '../types';
+import { isEmbeddedIframe, isInAppBrowser, isMobileDevice } from './firebase';
 
 export interface SiteHealthIssue {
   severity: 'error' | 'warn' | 'info';
@@ -8,7 +9,50 @@ export interface SiteHealthIssue {
   fixEn: string;
 }
 
-const runtimeErrors: string[] = [];
+export type AppIssueArea = 'auth' | 'comment' | 'rating' | 'database' | 'network' | 'runtime';
+
+export interface RecordedAppIssue {
+  area: AppIssueArea;
+  message: string;
+  atMs: number;
+}
+
+const runtimeIssues: RecordedAppIssue[] = [];
+
+function scrubSensitive(text: string): string {
+  return text
+    .replace(/AIza[0-9A-Za-z\-_]{20,}/g, '[redacted]')
+    .replace(/sk-[0-9A-Za-z\-_]{20,}/g, '[redacted]')
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[email]')
+    .slice(0, 140)
+    .trim();
+}
+
+export function recordAppIssue(area: AppIssueArea, rawMessage: unknown): void {
+  const msg = scrubSensitive(
+    rawMessage instanceof Error ? rawMessage.message : String(rawMessage || 'Unknown issue'),
+  );
+  if (!msg || msg.includes('WebSocket') || msg.includes('HMR')) return;
+  const now = Date.now();
+  // Deduplicate identical recent entries
+  const existing = runtimeIssues.find((r) => r.area === area && r.message === msg);
+  if (existing) {
+    existing.atMs = now;
+    return;
+  }
+  runtimeIssues.unshift({ area, message: msg, atMs: now });
+  if (runtimeIssues.length > 12) {
+    runtimeIssues.length = 12;
+  }
+}
+
+export function getRecentAppIssues(max = 5): RecordedAppIssue[] {
+  return runtimeIssues.slice(0, max);
+}
+
+export function clearAppIssues(): void {
+  runtimeIssues.length = 0;
+}
 
 export function initRuntimeErrorTracker(): void {
   if (typeof window === 'undefined') return;
@@ -18,10 +62,7 @@ export function initRuntimeErrorTracker(): void {
 
   window.addEventListener('error', (event) => {
     const msg = event.message || 'Unknown script error';
-    if (msg.includes('WebSocket') || msg.includes('HMR')) return;
-    if (runtimeErrors.length < 10 && !runtimeErrors.includes(msg)) {
-      runtimeErrors.push(msg.slice(0, 120));
-    }
+    recordAppIssue('runtime', msg);
   });
 
   window.addEventListener('unhandledrejection', (event) => {
@@ -31,11 +72,41 @@ export function initRuntimeErrorTracker(): void {
         : typeof event.reason === 'string'
         ? event.reason
         : 'Unhandled promise rejection';
-    if (raw.includes('WebSocket') || raw.includes('HMR')) return;
-    if (runtimeErrors.length < 10 && !runtimeErrors.includes(raw)) {
-      runtimeErrors.push(raw.slice(0, 120));
-    }
+    recordAppIssue('runtime', raw);
   });
+
+  window.addEventListener('offline', () => {
+    recordAppIssue('network', 'Device went offline (no internet connection).');
+  });
+}
+
+export interface ClientDiagnosticsPayload {
+  isSignedIn: boolean;
+  isOnline: boolean;
+  isMobile: boolean;
+  isInAppBrowser: boolean;
+  isEmbeddedIframe: boolean;
+  soundEnabled: boolean;
+  activeSeason: SeasonEffect;
+  recentIssues: { area: string; message: string }[];
+}
+
+export function buildClientDiagnostics(params: {
+  isSignedIn: boolean;
+  soundEnabled: boolean;
+  activeSeason: SeasonEffect;
+}): ClientDiagnosticsPayload {
+  const isOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+  return {
+    isSignedIn: params.isSignedIn,
+    isOnline,
+    isMobile: isMobileDevice(),
+    isInAppBrowser: isInAppBrowser(),
+    isEmbeddedIframe: isEmbeddedIframe(),
+    soundEnabled: params.soundEnabled,
+    activeSeason: params.activeSeason,
+    recentIssues: getRecentAppIssues(5).map((r) => ({ area: r.area, message: r.message })),
+  };
 }
 
 export function scanSiteHealth(params: {
@@ -44,10 +115,32 @@ export function scanSiteHealth(params: {
   categories: Category[];
   siteSettings: SiteSettings;
   isUsingStarterPreview: boolean;
+  isSignedIn?: boolean;
+  soundEnabled?: boolean;
 }): SiteHealthIssue[] {
   const { items, allItemsForAdmin, categories, siteSettings, isUsingStarterPreview } = params;
   const pool = allItemsForAdmin.length > 0 ? allItemsForAdmin : items;
   const issues: SiteHealthIssue[] = [];
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    issues.push({
+      severity: 'error',
+      titleBn: 'ডিভাইসে ইন্টারনেট সংযোগ বন্ধ (Offline) আছে।',
+      titleEn: 'Device appears to be offline.',
+      fixBn: 'মোবাইল ডাটা বা Wi-Fi চালু করে পেজটি রিফ্রেশ করুন।',
+      fixEn: 'Reconnect Wi-Fi or mobile data and reload the page.',
+    });
+  }
+
+  if (isInAppBrowser()) {
+    issues.push({
+      severity: 'warn',
+      titleBn: 'ইন-অ্যাপ ব্রাউজার থেকে খোলা হয়েছে — মোবাইলে Google লগইন পপআপ ব্লক হতে পারে।',
+      titleEn: 'Running inside an in-app browser — Google Sign-In popups may be blocked.',
+      fixBn: 'লিংক কপি করে Chrome বা Safari ব্রাউজারে খুলুন।',
+      fixEn: 'Copy the site link and open it in Chrome or Safari.',
+    });
+  }
 
   if (isUsingStarterPreview) {
     issues.push({
@@ -129,14 +222,59 @@ export function scanSiteHealth(params: {
     });
   }
 
-  if (runtimeErrors.length > 0) {
-    issues.push({
-      severity: 'error',
-      titleBn: `${runtimeErrors.length}টি রানটাইম এরর ধরা পড়েছে: ${runtimeErrors[0]}`,
-      titleEn: `${runtimeErrors.length} runtime error(s) detected: ${runtimeErrors[0]}`,
-      fixBn: 'সাম্প্রতিক লিংক/ফর্ম চেক করুন বা পেজটি রিলোড দিয়ে যাচাই করুন।',
-      fixEn: 'Check recent links/forms or reload the page to verify.',
-    });
+  // Surface any captured auth / comment / permission / quota / runtime errors with targeted fixes
+  const recent = getRecentAppIssues(4);
+  for (const err of recent) {
+    const lower = err.message.toLowerCase();
+    if (lower.includes('operation-not-allowed')) {
+      issues.push({
+        severity: 'error',
+        titleBn: 'Firebase Console-এ Email/Password লগইন চালু নেই।',
+        titleEn: 'Email/Password sign-in provider is disabled in Firebase Console.',
+        fixBn: 'Firebase Console → Authentication → Sign-in method → Email/Password → Enable করে Save করুন।',
+        fixEn: 'Enable Email/Password under Firebase Console → Authentication → Sign-in method.',
+      });
+    } else if (lower.includes('unauthorized-domain')) {
+      issues.push({
+        severity: 'error',
+        titleBn: 'এই সাইটের ডোমেইন Firebase Authorized Domains-এ যোগ করা হয়নি।',
+        titleEn: 'Current domain is missing from Firebase Authorized Domains.',
+        fixBn: 'Firebase Console → Authentication → Settings → Authorized domains-এ ডোমেইনটি যোগ করুন।',
+        fixEn: 'Add this hostname under Firebase Console → Authentication → Settings → Authorized domains.',
+      });
+    } else if (lower.includes('popup-blocked') || lower.includes('operation-not-supported-in-this-environment')) {
+      issues.push({
+        severity: 'warn',
+        titleBn: 'মোবাইল/ব্রাউজার Google পপআপ ব্লক করেছে।',
+        titleEn: 'Browser blocked the Google sign-in popup.',
+        fixBn: 'Chrome বা Safari ব্রাউজারে সাইটটি খুলুন অথবা Email/Password সাইনআপ চালু থাকলে সেটি ব্যবহার করুন।',
+        fixEn: 'Open in Chrome/Safari or use Email/Password sign-up.',
+      });
+    } else if (lower.includes('quota exceeded')) {
+      issues.push({
+        severity: 'error',
+        titleBn: 'দৈনিক ডাটাবেস কোটা (Free daily limit) শেষ হয়েছে।',
+        titleEn: 'Daily Firestore quota has been reached.',
+        fixBn: 'পরের দিন রিসেট হবে (midnight Pacific), অথবা Firebase Console থেকে প্ল্যান আপগ্রেড করা যাবে।',
+        fixEn: 'Quota resets at midnight Pacific time, or upgrade in Firebase Console.',
+      });
+    } else if (lower.includes('missing or insufficient permissions')) {
+      issues.push({
+        severity: 'error',
+        titleBn: `ডাটাবেস পারমিশন এরর (${err.area}): ${err.message}`,
+        titleEn: `Database permission error (${err.area}): ${err.message}`,
+        fixBn: 'ইউজারের লগইন অবস্থা ও Firestore security rules চেক করুন।',
+        fixEn: 'Check sign-in status and Firestore security rules.',
+      });
+    } else {
+      issues.push({
+        severity: 'error',
+        titleBn: `${err.area.toUpperCase()} এরর: ${err.message}`,
+        titleEn: `${err.area.toUpperCase()} error: ${err.message}`,
+        fixBn: 'লিংক/ফর্ম বা ইন্টারনেট যাচাই করে পেজটি রিলোড করুন।',
+        fixEn: 'Verify connection/form inputs and reload the page.',
+      });
+    }
   }
 
   return issues;
@@ -148,14 +286,14 @@ export function formatHealthReportReply(
 ): string {
   if (issues.length === 0) {
     return lang === 'bn'
-      ? '✅ দারুণ খবর ওনার! আমি পুরো ওয়েবসাইট স্ক্যান করেছি — কোনো গেম লিংক ভাঙা নেই, কোনো ছবি মিসিং নেই এবং কোনো রানটাইম এরর পাওয়া যায়নি। সবকিছু ঠিকঠাক চলছে!'
-      : '✅ Great news, Owner! I scanned the entire X Rate site — zero broken links, zero missing thumbnails, and zero runtime errors detected. Everything looks healthy!';
+      ? '✅ দারুণ খবর ওনার! আমি পুরো X Rate ওয়েবসাইট A-to-Z স্ক্যান করেছি — কোনো ভাঙা গেম লিংক নেই, কোনো লগইন বা কমেন্ট এরর ধরা পড়েনি, এবং কোনো রানটাইম এরর নেই। সবকিছু একদম ঠিকঠাক চলছে!'
+      : '✅ Great news, Owner! I ran an A-to-Z check across X Rate — zero broken links, zero login/comment errors, and zero runtime issues detected. Everything looks healthy!';
   }
 
   const header =
     lang === 'bn'
-      ? `🔍 প্রাইভেট ওনার হেলথ রিপোর্ট (${issues.length}টি বিষয় পাওয়া গেছে):\n`
-      : `🔍 Private Owner Health Report (${issues.length} item${issues.length === 1 ? '' : 's'} found):\n`;
+      ? `🔍 প্রাইভেট ওনার A-to-Z হেলথ রিপোর্ট (${issues.length}টি বিষয় পাওয়া গেছে):\n`
+      : `🔍 Private Owner A-to-Z Health Report (${issues.length} item${issues.length === 1 ? '' : 's'} found):\n`;
 
   const lines = issues.map((issue, i) => {
     const icon = issue.severity === 'error' ? '🔴' : issue.severity === 'warn' ? '🟡' : 'ℹ️';
@@ -174,7 +312,7 @@ export function formatHealthReportReply(
 
 export function isHealthCheckQuery(text: string): boolean {
   const q = text.toLowerCase();
-  return /(ভুল|সমস্যা|এরর|বাগ|চেক|স্ক্যান|ঠিক আছে|ঠিক কর|error|bug|issue|problem|broken|check site|health|audit|scan|diagnostic|fix)/.test(
+  return /(ভুল|সমস্যা|এরর|বাগ|চেক|স্ক্যান|ঠিক আছে|ঠিক কর|লগইন|লগিং|জিমেইল|জিমেল|একাউন্ট|অ্যাকাউন্ট|সাইনআপ|কমেন্ট|সাউন্ড|স্লো|লোডিং|ক্র্যাশ|হচ্ছে না|আসে না|আসেনা|পারছি না|খুলছে না|চলছে না|error|bug|issue|problem|broken|check site|health|audit|scan|diagnostic|fix|login|gmail|sign.?in|sign.?up|popup|not working|crash|slow|loading|stuck|blank|permission|quota|rate exceeded)/.test(
     q,
   );
 }

@@ -21,11 +21,13 @@ import {
 } from '../lib/db';
 import {
   auth,
+  getFriendlyAuthErrorMessage,
   getFriendlyErrorMessage,
   isBootstrappedOwnerEmail,
   logOut,
   signInWithGoogle,
 } from '../lib/firebase';
+import { recordAppIssue } from '../lib/siteHealth';
 import {
   isSoundEnabled,
   playBack,
@@ -86,6 +88,7 @@ interface AppContextValue {
   notifications: NotificationRecord[];
   unreadNotifCount: number;
   markNotificationsRead: () => Promise<void>;
+  refreshNotifications: () => Promise<void>;
   refreshCatalog: (options?: { background?: boolean }) => Promise<void>;
   refreshActiveCounts: () => Promise<void>;
   patchItemStats: (
@@ -259,6 +262,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isUsingStarterPreview, setIsUsingStarterPreview] = useState(false);
   const [activeCounts, setActiveCounts] = useState<Record<string, number>>({});
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
+  const [notifClockMs, setNotifClockMs] = useState<number>(() => Date.now());
 
   const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
   const [favorites, setFavorites] = useState<FavoriteRecord[]>([]);
@@ -611,10 +615,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const favoritedIds = useMemo(() => new Set(favorites.map((f) => f.itemId)), [favorites]);
 
+  // Tick once a minute so auto-expiring notices disappear without a manual reload
+  useEffect(() => {
+    const timer = window.setInterval(() => setNotifClockMs(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const visibleNotifications = useMemo(
+    () =>
+      notifications
+        .filter((n) => !n.expiresAtMs || n.expiresAtMs <= 0 || n.expiresAtMs > notifClockMs)
+        .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt)),
+    [notifications, notifClockMs],
+  );
+
   const unreadNotifCount = useMemo(() => {
     const lastRead = privateProfile?.lastReadNotifMs ?? 0;
-    return notifications.filter((n) => toMillis(n.createdAt) > lastRead).length;
-  }, [notifications, privateProfile?.lastReadNotifMs]);
+    return visibleNotifications.filter((n) => toMillis(n.createdAt) > lastRead).length;
+  }, [visibleNotifications, privateProfile?.lastReadNotifMs]);
+
+  const refreshNotifications = useCallback(async () => {
+    try {
+      const list = await fetchNotifications(firebaseUser?.uid);
+      setNotifications(list);
+      setNotifClockMs(Date.now());
+    } catch {
+      // ignore transient error
+    }
+  }, [firebaseUser?.uid]);
 
   const markNotificationsRead = useCallback(async () => {
     if (!firebaseUser) return;
@@ -631,11 +659,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       await signInWithGoogle();
       setAuthPromptOpen(false);
-      showToast('Signed in to X Rate.', 'success');
+      showToast(lang === 'bn' ? 'X Rate-এ সফলভাবে লগইন হয়েছে!' : 'Signed in to X Rate.', 'success');
     } catch (error) {
-      showToast(getFriendlyErrorMessage(error, 'Sign-in failed.'), 'error');
+      recordAppIssue('auth', error);
+      showToast(getFriendlyAuthErrorMessage(error, lang), 'error');
     }
-  }, [showToast]);
+  }, [lang, showToast]);
 
   const signOutUser = useCallback(async () => {
     try {
@@ -645,6 +674,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         navigate({ page: 'home' });
       }
     } catch (error) {
+      recordAppIssue('auth', error);
       showToast(getFriendlyErrorMessage(error, 'Could not sign out.'), 'error');
     }
   }, [lang, navigate, route.page, showToast]);
@@ -658,10 +688,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         'success',
       );
     } catch (error) {
-      showToast(
-        getFriendlyErrorMessage(error, lang === 'bn' ? 'অ্যাকাউন্ট পরিবর্তন করা যায়নি।' : 'Could not switch account.'),
-        'error',
-      );
+      recordAppIssue('auth', error);
+      showToast(getFriendlyAuthErrorMessage(error, lang), 'error');
     }
   }, [lang, showToast]);
 
@@ -773,6 +801,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         if (!currentlyLiked) playLike();
       } catch (error) {
+        recordAppIssue('database', error);
         showToast(getFriendlyErrorMessage(error, 'Could not update like.'), 'error');
       }
     },
@@ -824,6 +853,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ),
         );
       } catch (error) {
+        recordAppIssue('database', error);
         showToast(getFriendlyErrorMessage(error, 'Could not update favorites.'), 'error');
       }
     },
@@ -910,9 +940,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     dataLoading,
     isUsingStarterPreview,
     activeCounts,
-    notifications,
+    notifications: visibleNotifications,
     unreadNotifCount,
     markNotificationsRead,
+    refreshNotifications,
     refreshCatalog,
     refreshActiveCounts,
     patchItemStats,

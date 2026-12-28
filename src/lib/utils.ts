@@ -84,6 +84,47 @@ export function toMillis(value: unknown): number {
   return 0;
 }
 
+export function formatDateTime(value: unknown, lang: 'bn' | 'en' = 'bn'): string {
+  const ms = toMillis(value);
+  if (!ms) return '—';
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '—';
+  const locale = lang === 'bn' ? 'bn-BD' : 'en-US';
+  try {
+    const datePart = d.toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' });
+    const timePart = d.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit', hour12: true });
+    return `${datePart} · ${timePart}`;
+  } catch {
+    return d.toLocaleString();
+  }
+}
+
+export function formatTimeRemaining(expiresAtMs: number | undefined, nowMs: number, lang: 'bn' | 'en' = 'bn'): string {
+  if (!expiresAtMs || expiresAtMs <= 0) {
+    return lang === 'bn' ? 'স্থায়ী (কোনো সময়সীমা নেই)' : 'Permanent (no expiry)';
+  }
+  const diff = expiresAtMs - nowMs;
+  if (diff <= 0) {
+    return lang === 'bn' ? 'মেয়াদ শেষ হয়েছে' : 'Expired';
+  }
+  const totalMins = Math.ceil(diff / 60_000);
+  if (totalMins < 60) {
+    return lang === 'bn' ? `আর ${totalMins} মিনিট বাকি` : `${totalMins}m left`;
+  }
+  const totalHours = Math.floor(totalMins / 60);
+  const remMins = totalMins % 60;
+  if (totalHours < 24) {
+    return lang === 'bn'
+      ? `আর ${totalHours} ঘণ্টা${remMins ? ` ${remMins} মিনিট` : ''} বাকি`
+      : `${totalHours}h${remMins ? ` ${remMins}m` : ''} left`;
+  }
+  const days = Math.floor(totalHours / 24);
+  const remHours = totalHours % 24;
+  return lang === 'bn'
+    ? `আর ${days} দিন${remHours ? ` ${remHours} ঘণ্টা` : ''} বাকি`
+    : `${days}d${remHours ? ` ${remHours}h` : ''} left`;
+}
+
 export function getPublishMethodLabel(method: string): string {
   switch (method) {
     case 'html5':

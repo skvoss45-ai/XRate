@@ -39,20 +39,20 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
         />
       ) : (
         <span
-          className={`${iconDim} rounded-xl xr-gradient inline-flex items-center justify-center shadow-sm shadow-indigo-500/20 transition-transform duration-150 group-hover:scale-[1.03]`}
+          className={`${iconDim} rounded-xl xr-brand-icon-anim inline-flex items-center justify-center shadow-md shadow-purple-500/25 transition-transform duration-150 group-hover:scale-[1.06]`}
         >
           <svg viewBox="0 0 64 64" className="h-[68%] w-[68%]" fill="none" aria-hidden="true">
             <path
               d="M11 10H23L32 26L41 10H53L38 32L54 54H41.5L32 38L22.5 54H10L26 32L11 10Z"
               fill="#FFFFFF"
             />
-            <path d="M32 26.5L36.5 32L32 37.5L27.5 32L32 26.5Z" fill="#38BDF8" />
+            <path d="M32 26.5L36.5 32L32 37.5L27.5 32L32 26.5Z" fill="#FEF08A" />
           </svg>
         </span>
       )}
       {showText && (
         <span
-          className={`font-display font-extrabold tracking-tight ${textClass} text-[#101323] dark:text-white whitespace-nowrap shrink-0`}
+          className={`font-display font-black tracking-wide ${textClass} xr-rainbow-brand whitespace-nowrap shrink-0`}
         >
           {logoText}
         </span>

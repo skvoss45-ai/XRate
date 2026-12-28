@@ -4,8 +4,11 @@ import {
   Activity,
   ArrowDown,
   ArrowUp,
+  Ban,
   Bell,
+  CheckCircle2,
   CircleOff,
+  Clock,
   CloudRain,
   Database,
   Edit3,
@@ -26,6 +29,8 @@ import {
   Plus,
   Save,
   Shield,
+  ShieldOff,
+  ShieldPlus,
   Snowflake,
   Sparkles,
   Star,
@@ -61,6 +66,10 @@ import {
   assignStaffRole,
   deleteCatalogItem,
   deleteCategory,
+  deleteExpiredNotifications,
+  deleteNotification,
+  fetchAdminRoles,
+  fetchAllNotifications,
   fetchAllReviews,
   fetchAuditLogs,
   fetchContactMessages,
@@ -85,10 +94,13 @@ import { OwnerPasscodeGate } from '../components/OwnerPasscodeGate';
 import type { PublishedBannerData } from '../components/PublishAnimationBanner';
 import {
   formatCompact,
+  formatDateTime,
+  formatTimeRemaining,
   formatTimestamp,
 } from '../lib/utils';
 import type {
   AdminPermissions,
+  AdminRoleRecord,
   AuditLogRecord,
   CatalogItem,
   Category,
@@ -327,17 +339,31 @@ export const OwnerPanelPage: React.FC<{ onPublished?: (data: PublishedBannerData
     adminGateToken,
     setAdminGateToken,
     lang,
+    route,
     navigate,
     openAiBot,
+    refreshNotifications,
     setPreviewSeason,
     setPreviewSeasonSound,
   } = useApp();
 
-  const [tab, setTab] = useState<OwnerTab>('overview');
+  const [tab, setTab] = useState<OwnerTab>(() => {
+    const validTabs: OwnerTab[] = ['overview', 'games', 'customize', 'categories', 'users', 'reviews', 'notifications', 'audit'];
+    return route.section && validTabs.includes(route.section as OwnerTab) ? (route.section as OwnerTab) : 'overview';
+  });
+  useEffect(() => {
+    const validTabs: OwnerTab[] = ['overview', 'games', 'customize', 'categories', 'users', 'reviews', 'notifications', 'audit'];
+    if (route.section && validTabs.includes(route.section as OwnerTab)) {
+      setTab(route.section as OwnerTab);
+    }
+  }, [route.section]);
+
   const [counts, setCounts] = useState({ usersCount: 0, favoritesCount: 0, ratingsCount: 0 });
   const [dailyStats, setDailyStats] = useState<DailyStatRecord[]>([]);
   const [analyticsPeriod, setAnalyticsPeriod] = useState<'today' | '7d' | '30d' | 'all'>('7d');
   const [usersList, setUsersList] = useState<UserPublic[]>([]);
+  const [adminRolesList, setAdminRolesList] = useState<AdminRoleRecord[]>([]);
+  const [confirmRevokeUid, setConfirmRevokeUid] = useState<string | null>(null);
   const [userQuery, setUserQuery] = useState('');
   const [reviewsList, setReviewsList] = useState<ReviewRecord[]>([]);
   const [reportsList, setReportsList] = useState<ReportRecord[]>([]);
@@ -390,14 +416,19 @@ export const OwnerPanelPage: React.FC<{ onPublished?: (data: PublishedBannerData
   const [catDesc, setCatDesc] = useState('');
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
 
-  // Announcement draft
+  // Notices manager state
   const [notifTitle, setNotifTitle] = useState('');
   const [notifMsg, setNotifMsg] = useState('');
-  const [notifType, setNotifType] = useState<NotificationRecord['type']>('new_game');
+  const [notifType, setNotifType] = useState<NotificationRecord['type']>('system');
+  const [notifExpiryPreset, setNotifExpiryPreset] = useState<'never' | '1h' | '6h' | '24h' | '3d' | '7d' | 'custom'>('24h');
+  const [notifCustomExpiry, setNotifCustomExpiry] = useState('');
+  const [allNotices, setAllNotices] = useState<NotificationRecord[]>([]);
+  const [confirmDeleteNotifId, setConfirmDeleteNotifId] = useState<string | null>(null);
+  const [notifClockMs, setNotifClockMs] = useState<number>(() => Date.now());
 
   // Role modal
   const [roleTarget, setRoleTarget] = useState<UserPublic | null>(null);
-  const [roleValue, setRoleValue] = useState<'user' | 'moderator' | 'admin' | 'owner'>('moderator');
+  const [roleValue, setRoleValue] = useState<'user' | 'moderator' | 'admin' | 'owner'>('admin');
   const [roleEmail, setRoleEmail] = useState('');
   const [rolePerms, setRolePerms] = useState<AdminPermissions>(DEFAULT_ADMIN_PERMISSIONS);
 
@@ -478,16 +509,27 @@ export const OwnerPanelPage: React.FC<{ onPublished?: (data: PublishedBannerData
     void fetchDailyStats(30).then(setDailyStats);
     if (tab === 'users' && (isOwner || hasPerm('manageUsers'))) {
       void fetchUsersDirectory().then(setUsersList).catch(() => {});
+      void fetchAdminRoles().then(setAdminRolesList).catch(() => {});
       void fetchContactMessages().then(setMessages).catch(() => {});
     }
     if (tab === 'reviews' && hasPerm('manageReviews')) {
       void fetchAllReviews().then(setReviewsList).catch(() => {});
       void fetchReports().then(setReportsList).catch(() => {});
     }
+    if (tab === 'notifications' && (isOwner || hasPerm('customizeSite') || hasPerm('manageGames'))) {
+      setNotifClockMs(Date.now());
+      void fetchAllNotifications().then(setAllNotices).catch(() => {});
+    }
     if (tab === 'audit' && hasPerm('viewAuditLogs')) {
       void fetchAuditLogs().then(setAuditLogs).catch(() => {});
     }
   }, [tab, isStaff, isOwner, hasPerm]);
+
+  useEffect(() => {
+    if (tab !== 'notifications') return;
+    const timer = window.setInterval(() => setNotifClockMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [tab]);
 
   // Server-verified passcode gate required before showing Owner Panel controls
   if (!adminGateToken) {
@@ -785,16 +827,108 @@ export const OwnerPanelPage: React.FC<{ onPublished?: (data: PublishedBannerData
     }
   };
 
+  const computeExpiryMs = (): number | undefined => {
+    const now = Date.now();
+    switch (notifExpiryPreset) {
+      case '1h':
+        return now + 60 * 60 * 1000;
+      case '6h':
+        return now + 6 * 60 * 60 * 1000;
+      case '24h':
+        return now + 24 * 60 * 60 * 1000;
+      case '3d':
+        return now + 3 * 24 * 60 * 60 * 1000;
+      case '7d':
+        return now + 7 * 24 * 60 * 60 * 1000;
+      case 'custom': {
+        if (!notifCustomExpiry) return undefined;
+        const parsed = Date.parse(notifCustomExpiry);
+        return Number.isFinite(parsed) && parsed > now ? parsed : -1;
+      }
+      case 'never':
+      default:
+        return undefined;
+    }
+  };
+
   const handleSendNotif = async (e: React.FormEvent) => {
     e.preventDefault();
+    const expiresAtMs = computeExpiryMs();
+    if (expiresAtMs === -1) {
+      showToast(
+        lang === 'bn'
+          ? 'কাস্টম সময় অবশ্যই বর্তমান সময়ের পরের হতে হবে।'
+          : 'Custom expiry time must be in the future.',
+        'error',
+      );
+      return;
+    }
     setBusy(true);
     try {
-      await publishNotification({ title: notifTitle, message: notifMsg, type: notifType }, actorInfo);
+      await publishNotification(
+        {
+          title: notifTitle,
+          message: notifMsg,
+          type: notifType,
+          expiresAtMs,
+        },
+        actorInfo,
+      );
       setNotifTitle('');
       setNotifMsg('');
-      showToast('Announcement sent to all users.', 'success');
+      setNotifCustomExpiry('');
+      setNotifClockMs(Date.now());
+      const [freshAll] = await Promise.all([
+        fetchAllNotifications().catch(() => allNotices),
+        refreshNotifications(),
+      ]);
+      setAllNotices(freshAll);
+      playSuccess();
+      showToast(
+        lang === 'bn'
+          ? expiresAtMs
+            ? 'নোটিশ পাঠানো হয়েছে! নির্ধারিত সময় শেষ হলে এটি অটোমেটিক সরে যাবে।'
+            : 'নোটিশ সফলভাবে সবার কাছে পাঠানো হয়েছে!'
+          : 'Notice published to all users!',
+        'success',
+      );
     } catch (error) {
-      showToast(getFriendlyErrorMessage(error, 'Could not send announcement.'), 'error');
+      showToast(getFriendlyErrorMessage(error, 'Could not send notice.'), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteNotif = async (n: NotificationRecord) => {
+    setBusy(true);
+    try {
+      await deleteNotification(n.id, n.title, actorInfo);
+      setConfirmDeleteNotifId(null);
+      setAllNotices((prev) => prev.filter((item) => item.id !== n.id));
+      await refreshNotifications();
+      showToast(lang === 'bn' ? 'নোটিশ ডিলিট করা হয়েছে!' : 'Notice deleted.', 'success');
+    } catch (error) {
+      showToast(getFriendlyErrorMessage(error, 'Could not delete notice.'), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClearExpiredNotifs = async (expiredIds: string[]) => {
+    if (expiredIds.length === 0) return;
+    setBusy(true);
+    try {
+      const removed = await deleteExpiredNotifications(expiredIds, actorInfo);
+      setAllNotices((prev) => prev.filter((item) => !expiredIds.includes(item.id)));
+      await refreshNotifications();
+      showToast(
+        lang === 'bn'
+          ? `${removed}টি মেয়াদ শেষ হওয়া নোটিশ মুছে ফেলা হয়েছে!`
+          : `Removed ${removed} expired notice(s).`,
+        'success',
+      );
+    } catch (error) {
+      showToast(getFriendlyErrorMessage(error, 'Could not clear expired notices.'), 'error');
     } finally {
       setBusy(false);
     }
@@ -815,9 +949,20 @@ export const OwnerPanelPage: React.FC<{ onPublished?: (data: PublishedBannerData
         actorInfo,
       );
       setRoleTarget(null);
-      const fresh = await fetchUsersDirectory();
-      setUsersList(fresh);
-      showToast('Role permissions updated.', 'success');
+      const [freshUsers, freshRoles] = await Promise.all([
+        fetchUsersDirectory(),
+        fetchAdminRoles().catch(() => adminRolesList),
+      ]);
+      setUsersList(freshUsers);
+      setAdminRolesList(freshRoles);
+      showToast(
+        lang === 'bn'
+          ? roleValue === 'user'
+            ? 'এডমিন পাওয়ার কেড়ে নেওয়া হয়েছে — এখন সাধারণ ইউজার।'
+            : `${roleTarget.displayName}-এর রোল আপডেট হয়েছে!`
+          : 'Role permissions updated.',
+        'success',
+      );
     } catch (error) {
       showToast(getFriendlyErrorMessage(error, 'Could not update role.'), 'error');
     } finally {
@@ -825,15 +970,70 @@ export const OwnerPanelPage: React.FC<{ onPublished?: (data: PublishedBannerData
     }
   };
 
+  const handleRevokeAdmin = async (target: UserPublic, emailRef: string) => {
+    setBusy(true);
+    try {
+      await assignStaffRole(
+        {
+          uid: target.uid,
+          email: emailRef,
+          role: 'user',
+          permissions: DEFAULT_ADMIN_PERMISSIONS,
+        },
+        actorInfo,
+      );
+      setConfirmRevokeUid(null);
+      const [freshUsers, freshRoles] = await Promise.all([
+        fetchUsersDirectory(),
+        fetchAdminRoles().catch(() => adminRolesList),
+      ]);
+      setUsersList(freshUsers);
+      setAdminRolesList(freshRoles);
+      showToast(
+        lang === 'bn'
+          ? `${target.displayName}-এর কাছ থেকে এডমিন ক্ষমতা কেড়ে নেওয়া হয়েছে!`
+          : `Admin role removed from ${target.displayName}.`,
+        'success',
+      );
+    } catch (error) {
+      showToast(getFriendlyErrorMessage(error, 'Could not remove admin role.'), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleBlockUser = async (u: UserPublic) => {
+    setBusy(true);
+    try {
+      await toggleUserSuspension(u.uid, !u.suspended, u.username, actorInfo);
+      const freshUsers = await fetchUsersDirectory();
+      setUsersList(freshUsers);
+      showToast(
+        lang === 'bn'
+          ? !u.suspended
+            ? `${u.displayName}-কে ব্লক করা হয়েছে।`
+            : `${u.displayName}-কে আনব্লক করা হয়েছে!`
+          : !u.suspended
+          ? `${u.displayName} blocked.`
+          : `${u.displayName} unblocked.`,
+        'success',
+      );
+    } catch (error) {
+      showToast(getFriendlyErrorMessage(error, 'Could not update user status.'), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const tabs: { id: OwnerTab; label: string; icon: React.ComponentType<{ className?: string }>; allowed: boolean }[] = [
-    { id: 'overview', label: 'Overview', icon: LayoutDashboard, allowed: true },
-    { id: 'games', label: 'Games', icon: Gamepad2, allowed: hasPerm('manageGames') },
-    { id: 'customize', label: 'Customize', icon: Palette, allowed: hasPerm('customizeSite') },
-    { id: 'categories', label: 'Categories', icon: Grid2x2, allowed: hasPerm('manageCategories') },
-    { id: 'users', label: 'Users & Roles', icon: Users, allowed: hasPerm('manageUsers') || isOwner },
-    { id: 'reviews', label: 'Reviews & Reports', icon: Flag, allowed: hasPerm('manageReviews') },
-    { id: 'notifications', label: 'Announcements', icon: Bell, allowed: hasPerm('customizeSite') || hasPerm('manageGames') },
-    { id: 'audit', label: 'Activity Logs', icon: Activity, allowed: hasPerm('viewAuditLogs') || isOwner },
+    { id: 'overview', label: lang === 'bn' ? 'ওভারভিউ' : 'Overview', icon: LayoutDashboard, allowed: true },
+    { id: 'games', label: lang === 'bn' ? 'গেমস' : 'Games', icon: Gamepad2, allowed: hasPerm('manageGames') },
+    { id: 'customize', label: lang === 'bn' ? 'ডিজাইন' : 'Customize', icon: Palette, allowed: hasPerm('customizeSite') },
+    { id: 'categories', label: lang === 'bn' ? 'ক্যাটাগরি' : 'Categories', icon: Grid2x2, allowed: hasPerm('manageCategories') },
+    { id: 'users', label: lang === 'bn' ? 'এডমিন ও ইউজার' : 'Admins & Users', icon: Users, allowed: hasPerm('manageUsers') || isOwner },
+    { id: 'reviews', label: lang === 'bn' ? 'রিভিউ ও রিপোর্ট' : 'Reviews & Reports', icon: Flag, allowed: hasPerm('manageReviews') },
+    { id: 'notifications', label: lang === 'bn' ? 'নোটিশ' : 'Notices', icon: Bell, allowed: hasPerm('customizeSite') || hasPerm('manageGames') || isOwner },
+    { id: 'audit', label: lang === 'bn' ? 'লগ' : 'Activity Logs', icon: Activity, allowed: hasPerm('viewAuditLogs') || isOwner },
   ];
 
   const renderItemTable = (list: CatalogItem[], type: ItemType) => (
@@ -1804,81 +2004,306 @@ export const OwnerPanelPage: React.FC<{ onPublished?: (data: PublishedBannerData
         </div>
       )}
 
-      {/* Users & Roles Tab */}
-      {tab === 'users' && (
-        <div className="space-y-6">
-          <input
-            type="search"
-            value={userQuery}
-            onChange={(e) => setUserQuery(e.target.value)}
-            placeholder="Search users by username or display name..."
-            className="w-full max-w-md h-10 rounded-xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] px-3.5 text-sm"
-          />
-          <div className="rounded-2xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] overflow-x-auto">
-            <table className="w-full text-left text-sm min-w-[560px]">
-              <thead className="border-b border-[#E5E8F0] dark:border-[#232A40] text-xs text-[#64748B]">
-                <tr>
-                  <th className="px-4 py-3">User</th>
-                  <th className="px-4 py-3">Role</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#F0F2F7] dark:divide-[#1E253B]">
-                {usersList
-                  .filter((u) => !userQuery.trim() || u.displayName.toLowerCase().includes(userQuery.toLowerCase()) || u.username.toLowerCase().includes(userQuery.toLowerCase()))
-                  .map((u) => (
-                    <tr key={u.uid}>
-                      <td className="px-4 py-3">
-                        <p className="font-semibold">{u.displayName}</p>
-                        <p className="text-xs text-[#64748B]">@{u.username}</p>
-                      </td>
-                      <td className="px-4 py-3 text-xs uppercase font-semibold">{u.role}</td>
-                      <td className="px-4 py-3 text-xs">{u.suspended ? 'Suspended' : 'Active'}</td>
-                      <td className="px-4 py-3 text-right space-x-2">
-                        <button
-                          type="button"
-                          onClick={() => void toggleUserSuspension(u.uid, !u.suspended, u.username, actorInfo).then(() => fetchUsersDirectory().then(setUsersList))}
-                          className="text-xs font-semibold text-amber-600 hover:underline"
-                        >
-                          {u.suspended ? 'Reactivate' : 'Suspend'}
-                        </button>
-                        {isOwner && u.uid !== actorInfo.uid && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRoleTarget(u);
-                              setRoleValue(u.role);
-                              setRoleEmail('');
-                              setRolePerms(DEFAULT_ADMIN_PERMISSIONS);
-                            }}
-                            className="text-xs font-semibold text-[var(--xr-primary)] hover:underline"
-                          >
-                            Manage Role
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          </div>
+      {/* Admins & Users Management Tab */}
+      {tab === 'users' && (() => {
+        const roleByUid = new Map(adminRolesList.map((r) => [r.uid, r]));
+        const staffUsers = usersList.filter(
+          (u) => u.role === 'owner' || u.role === 'admin' || u.role === 'moderator' || roleByUid.has(u.uid),
+        );
+        const filteredUsers = usersList.filter((u) => {
+          const q = userQuery.trim().toLowerCase();
+          if (!q) return true;
+          const roleRec = roleByUid.get(u.uid);
+          return (
+            u.displayName.toLowerCase().includes(q) ||
+            u.username.toLowerCase().includes(q) ||
+            (roleRec?.email || '').toLowerCase().includes(q)
+          );
+        });
+        const blockedCount = usersList.filter((u) => u.suspended).length;
 
-          {messages.length > 0 && (
-            <div className="rounded-2xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] p-5 space-y-3">
-              <h3 className="font-display text-sm font-bold">Contact Inquiries ({messages.length})</h3>
-              <div className="divide-y divide-[#F0F2F7] dark:divide-[#1E253B]">
-                {messages.map((m) => (
-                  <div key={m.id} className="py-3 text-sm">
-                    <p className="font-semibold">{m.subject} <span className="text-xs font-normal text-[#64748B]">· {m.name} ({m.email})</span></p>
-                    <p className="mt-1 text-xs text-[#4B5565] dark:text-slate-300">{m.message}</p>
-                  </div>
-                ))}
+        const roleBadge = (role: string) => {
+          if (role === 'owner') {
+            return 'bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-700/60';
+          }
+          if (role === 'admin') {
+            return 'bg-purple-100 text-purple-800 border-purple-300 dark:bg-purple-950/50 dark:text-purple-200 dark:border-purple-700/60';
+          }
+          if (role === 'moderator') {
+            return 'bg-blue-100 text-blue-800 border-blue-300 dark:bg-blue-950/50 dark:text-blue-200 dark:border-blue-700/60';
+          }
+          return 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
+        };
+
+        return (
+          <div className="space-y-5">
+            {/* Summary Strip */}
+            <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+              <div className="rounded-2xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] p-3.5 text-center">
+                <p className="font-mono-num text-xl font-extrabold text-[#101323] dark:text-white">{usersList.length}</p>
+                <p className="text-[11px] font-semibold text-[#64748B] mt-0.5">
+                  {lang === 'bn' ? 'মোট ইউজার' : 'Total Users'}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] p-3.5 text-center">
+                <p className="font-mono-num text-xl font-extrabold text-[#7C3AED] dark:text-purple-300">{staffUsers.length}</p>
+                <p className="text-[11px] font-semibold text-[#64748B] mt-0.5">
+                  {lang === 'bn' ? 'ওনার/এডমিন' : 'Admins & Staff'}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] p-3.5 text-center">
+                <p className="font-mono-num text-xl font-extrabold text-red-600 dark:text-red-400">{blockedCount}</p>
+                <p className="text-[11px] font-semibold text-[#64748B] mt-0.5">
+                  {lang === 'bn' ? 'ব্লকড ইউজার' : 'Blocked'}
+                </p>
               </div>
             </div>
-          )}
-        </div>
-      )}
+
+            {/* Active Admins & Moderators Section */}
+            <div className="rounded-2xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-base font-extrabold text-[#101323] dark:text-white flex items-center gap-2">
+                    <Shield className="h-4.5 w-4.5 text-[#7C3AED]" />
+                    {lang === 'bn' ? 'বর্তমান এডমিন ও মডারেটর তালিকা' : 'Active Admins & Moderators'}
+                  </h2>
+                  <p className="text-xs text-[#64748B] mt-0.5">
+                    {lang === 'bn'
+                      ? 'এখান থেকে এক ট্যাপেই কারো এডমিন ক্ষমতা কেড়ে নিতে বা পারমিশন বদলাতে পারবে।'
+                      : 'Update permissions or revoke admin access with one tap.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {staffUsers.map((u) => {
+                  const rec = roleByUid.get(u.uid);
+                  const isSelf = u.uid === actorInfo.uid;
+                  const isProtectedOwner = u.role === 'owner' || rec?.role === 'owner';
+                  return (
+                    <div
+                      key={`staff-${u.uid}`}
+                      className="rounded-xl border border-[#E5E8F0] dark:border-[#232A40] bg-[#F8FAFC] dark:bg-[#161D31] p-3 flex flex-col gap-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="font-bold text-sm text-[#101323] dark:text-white truncate">
+                              {u.displayName}
+                              {isSelf ? (lang === 'bn' ? ' (তুমি)' : ' (You)') : ''}
+                            </p>
+                            <span className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${roleBadge(u.role)}`}>
+                              {u.role}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#64748B] truncate mt-0.5">
+                            @{u.username}{rec?.email ? ` · ${rec.email}` : ''}
+                          </p>
+                        </div>
+                      </div>
+
+                      {isOwner && !isSelf && !isProtectedOwner && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#E5E8F0]/80 dark:border-[#232A40]">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => {
+                              setRoleTarget(u);
+                              setRoleValue(u.role === 'user' ? 'admin' : u.role);
+                              setRoleEmail(rec?.email || '');
+                              setRolePerms(rec?.permissions ? { ...DEFAULT_ADMIN_PERMISSIONS, ...rec.permissions } : DEFAULT_ADMIN_PERMISSIONS);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-white dark:bg-[#1E2740] border border-[#D8DCE6] dark:border-[#2F3957] px-2.5 py-1.5 text-[11px] font-bold text-[#101323] dark:text-white hover:border-[#7C3AED]"
+                          >
+                            <Edit3 className="h-3 w-3 text-[#7C3AED]" />
+                            {lang === 'bn' ? 'রোল/পারমিশন' : 'Edit Role'}
+                          </button>
+
+                          {confirmRevokeUid === u.uid ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleRevokeAdmin(u, rec?.email || '')}
+                                className="inline-flex items-center gap-1 rounded-lg bg-red-600 text-white px-2.5 py-1.5 text-[11px] font-bold"
+                              >
+                                {lang === 'bn' ? 'হ্যাঁ, কেড়ে নাও' : 'Confirm Remove'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmRevokeUid(null)}
+                                className="rounded-lg border border-[#D8DCE6] dark:border-[#2F3957] px-2 py-1.5 text-[11px] font-semibold text-[#64748B]"
+                              >
+                                {lang === 'bn' ? 'না' : 'Cancel'}
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => setConfirmRevokeUid(u.uid)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-red-50 dark:bg-red-950/35 border border-red-200 dark:border-red-900/50 px-2.5 py-1.5 text-[11px] font-bold text-red-600 dark:text-red-300"
+                            >
+                              <ShieldOff className="h-3 w-3" />
+                              {lang === 'bn' ? 'এডমিন কেড়ে নিন' : 'Remove Admin'}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+                {staffUsers.length === 0 && (
+                  <p className="text-xs text-[#64748B] py-2">
+                    {lang === 'bn' ? 'কোনো এডমিন পাওয়া যায়নি।' : 'No staff members found.'}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Searchable All Users Cards (Mobile-Friendly, No Wide Table) */}
+            <div className="rounded-2xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] p-4 sm:p-5 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-base font-extrabold text-[#101323] dark:text-white">
+                    {lang === 'bn' ? 'সব ইউজার (এডমিন দিন ও ব্লক/আনব্লক)' : 'All Users (Grant Admin & Block/Unblock)'}
+                  </h2>
+                  <p className="text-xs text-[#64748B] mt-0.5">
+                    {lang === 'bn'
+                      ? 'যেকোনো ইউজারকে খুঁজে এডমিন বানাও অথবা ব্লক/আনব্লক করো।'
+                      : 'Search players to promote them to Admin/Moderator or block/unblock access.'}
+                  </p>
+                </div>
+                <input
+                  type="search"
+                  value={userQuery}
+                  onChange={(e) => setUserQuery(e.target.value)}
+                  placeholder={lang === 'bn' ? 'নাম, @ইউজারনেম বা ইমেইল খুঁজো...' : 'Search name, @username, or email...'}
+                  className="w-full sm:w-72 h-10 rounded-xl bg-[#F4F6FA] dark:bg-[#182035] border border-[#E5E8F0] dark:border-[#232A40] px-3.5 text-sm"
+                />
+              </div>
+
+              <div className="divide-y divide-[#F0F2F7] dark:divide-[#1E253B]">
+                {filteredUsers.map((u) => {
+                  const rec = roleByUid.get(u.uid);
+                  const isSelf = u.uid === actorInfo.uid;
+                  const isProtectedOwner = u.role === 'owner' || rec?.role === 'owner';
+                  const isAdminOrMod = u.role === 'admin' || u.role === 'moderator';
+                  return (
+                    <div
+                      key={u.uid}
+                      className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="font-bold text-sm text-[#101323] dark:text-white truncate">
+                            {u.displayName}
+                            {isSelf ? (lang === 'bn' ? ' (তুমি)' : ' (You)') : ''}
+                          </p>
+                          <span className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${roleBadge(u.role)}`}>
+                            {u.role}
+                          </span>
+                          {u.suspended ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200 dark:bg-red-950/50 dark:text-red-300 dark:border-red-900/60">
+                              <Ban className="h-2.5 w-2.5" />
+                              {lang === 'bn' ? 'ব্লকড' : 'Blocked'}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900/60">
+                              <CheckCircle2 className="h-2.5 w-2.5" />
+                              {lang === 'bn' ? 'সক্রিয়' : 'Active'}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#64748B] truncate mt-0.5">
+                          @{u.username}{rec?.email ? ` · ${rec.email}` : ''}
+                        </p>
+                      </div>
+
+                      {!isSelf && !isProtectedOwner && (
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {isOwner && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                setRoleTarget(u);
+                                setRoleValue(isAdminOrMod ? u.role : 'admin');
+                                setRoleEmail(rec?.email || '');
+                                setRolePerms(rec?.permissions ? { ...DEFAULT_ADMIN_PERMISSIONS, ...rec.permissions } : DEFAULT_ADMIN_PERMISSIONS);
+                              }}
+                              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold border transition ${
+                                isAdminOrMod
+                                  ? 'bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-800 text-purple-700 dark:text-purple-200'
+                                  : 'bg-[#F4F6FA] dark:bg-[#1A2136] border-[#D8DCE6] dark:border-[#2F3957] text-[#101323] dark:text-white hover:border-[#7C3AED]'
+                              }`}
+                            >
+                              {isAdminOrMod ? <Edit3 className="h-3.5 w-3.5" /> : <ShieldPlus className="h-3.5 w-3.5 text-[#7C3AED]" />}
+                              {isAdminOrMod
+                                ? lang === 'bn'
+                                  ? 'রোল বদলাও / কেড়ে নাও'
+                                  : 'Manage Role'
+                                : lang === 'bn'
+                                ? 'এডমিন দিন'
+                                : 'Make Admin'}
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleToggleBlockUser(u)}
+                            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold border transition ${
+                              u.suspended
+                                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-red-50 dark:bg-red-950/35 border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-300'
+                            }`}
+                          >
+                            {u.suspended ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Ban className="h-3.5 w-3.5" />}
+                            {u.suspended
+                              ? lang === 'bn'
+                                ? 'আনব্লক করুন'
+                                : 'Unblock'
+                              : lang === 'bn'
+                              ? 'ব্লক করুন'
+                              : 'Block'}
+                          </button>
+                        </div>
+                      )}
+                      {(isSelf || isProtectedOwner) && (
+                        <span className="text-[11px] font-semibold text-[#94A3B8] shrink-0">
+                          {lang === 'bn' ? 'সুরক্ষিত অ্যাকাউন্ট' : 'Protected'}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+                {filteredUsers.length === 0 && (
+                  <p className="py-8 text-center text-xs text-[#64748B]">
+                    {lang === 'bn' ? 'এই নামে কোনো ইউজার পাওয়া যায়নি।' : 'No matching users found.'}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {messages.length > 0 && (
+              <div className="rounded-2xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] p-5 space-y-3">
+                <h3 className="font-display text-sm font-bold">Contact Inquiries ({messages.length})</h3>
+                <div className="divide-y divide-[#F0F2F7] dark:divide-[#1E253B]">
+                  {messages.map((m) => (
+                    <div key={m.id} className="py-3 text-sm">
+                      <p className="font-semibold">
+                        {m.subject} <span className="text-xs font-normal text-[#64748B]">· {m.name} ({m.email})</span>
+                      </p>
+                      <p className="mt-1 text-xs text-[#4B5565] dark:text-slate-300">{m.message}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Reviews & Reports Tab */}
       {tab === 'reviews' && (
@@ -1937,31 +2362,279 @@ export const OwnerPanelPage: React.FC<{ onPublished?: (data: PublishedBannerData
         </div>
       )}
 
-      {/* Announcements Tab */}
-      {tab === 'notifications' && (
-        <form onSubmit={(e) => void handleSendNotif(e)} className="max-w-xl rounded-2xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] p-6 space-y-4">
-          <h2 className="font-display text-lg font-bold">Publish Announcement</h2>
-          <div>
-            <label className="text-xs font-semibold text-[#525B72]">Type</label>
-            <select value={notifType} onChange={(e) => setNotifType(e.target.value as NotificationRecord['type'])} className="mt-1 w-full h-10 rounded-xl bg-[#F4F6FA] dark:bg-[#182035] border border-[#E5E8F0] dark:border-[#232A40] px-3 text-sm">
-              <option value="new_game">New Game / App</option>
-              <option value="featured">Featured Update</option>
-              <option value="system">Platform Notice</option>
-            </select>
+      {/* Dedicated Notices Manager Tab (Sent History, Exact Timestamp, Auto-Expiry Timer, Delete) */}
+      {tab === 'notifications' && (() => {
+        const expiryPresets: { id: typeof notifExpiryPreset; labelBn: string; labelEn: string }[] = [
+          { id: '1h', labelBn: '১ ঘণ্টা', labelEn: '1 hour' },
+          { id: '6h', labelBn: '৬ ঘণ্টা', labelEn: '6 hours' },
+          { id: '24h', labelBn: '২৪ ঘণ্টা', labelEn: '24 hours' },
+          { id: '3d', labelBn: '৩ দিন', labelEn: '3 days' },
+          { id: '7d', labelBn: '৭ দিন', labelEn: '7 days' },
+          { id: 'custom', labelBn: 'কাস্টম সময়', labelEn: 'Custom' },
+          { id: 'never', labelBn: 'স্থায়ী', labelEn: 'Permanent' },
+        ];
+
+        const expiredNotices = allNotices.filter((n) => n.expiresAtMs && n.expiresAtMs > 0 && n.expiresAtMs <= notifClockMs);
+        const activeNoticesCount = allNotices.length - expiredNotices.length;
+        const previewExpiryMs = computeExpiryMs();
+        const noticeTypeLabel = (type: NotificationRecord['type']) => {
+          if (type === 'new_game') return lang === 'bn' ? 'নতুন গেম' : 'New Game';
+          if (type === 'featured') return lang === 'bn' ? 'ফিচার্ড আপডেট' : 'Featured';
+          if (type === 'account') return lang === 'bn' ? 'অ্যাকাউন্ট' : 'Account';
+          return lang === 'bn' ? 'জরুরি নোটিশ' : 'Notice';
+        };
+
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Compose New Notice Form */}
+            <form
+              onSubmit={(e) => void handleSendNotif(e)}
+              className="lg:col-span-5 rounded-2xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] p-5 space-y-4"
+            >
+              <div>
+                <h2 className="font-display text-lg font-extrabold text-[#101323] dark:text-white flex items-center gap-2">
+                  <Bell className="h-5 w-5 text-[var(--xr-primary)]" />
+                  {lang === 'bn' ? 'নতুন নোটিশ পাঠাও' : 'Publish New Notice'}
+                </h2>
+                <p className="text-xs text-[#64748B] mt-0.5">
+                  {lang === 'bn'
+                    ? 'টাইমার দিয়ে রাখলে নির্ধারিত সময় শেষ হলে নোটিশ অটোমেটিক প্লেয়ারদের স্ক্রিন থেকে চলে যাবে।'
+                    : 'Set an auto-expiry timer so notices disappear automatically when time ends.'}
+                </p>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-[#525B72] dark:text-slate-300">
+                  {lang === 'bn' ? 'নোটিশের ধরন' : 'Notice Type'}
+                </label>
+                <select
+                  value={notifType}
+                  onChange={(e) => setNotifType(e.target.value as NotificationRecord['type'])}
+                  className="mt-1 w-full h-10 rounded-xl bg-[#F4F6FA] dark:bg-[#182035] border border-[#E5E8F0] dark:border-[#232A40] px-3 text-sm"
+                >
+                  <option value="system">{lang === 'bn' ? 'জরুরি নোটিশ (Platform Notice)' : 'Platform Notice'}</option>
+                  <option value="new_game">{lang === 'bn' ? 'নতুন গেম (New Game)' : 'New Game'}</option>
+                  <option value="featured">{lang === 'bn' ? 'ফিচার্ড আপডেট (Featured Update)' : 'Featured Update'}</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-[#525B72] dark:text-slate-300">
+                  {lang === 'bn' ? 'শিরোনাম (Title)' : 'Title'}
+                </label>
+                <input
+                  required
+                  maxLength={100}
+                  value={notifTitle}
+                  onChange={(e) => setNotifTitle(e.target.value)}
+                  placeholder={lang === 'bn' ? 'যেমন: আজ নতুন ইভেন্ট শুরু!' : 'e.g. Weekend tournament starts today!'}
+                  className="mt-1 w-full h-10 rounded-xl bg-[#F4F6FA] dark:bg-[#182035] border border-[#E5E8F0] dark:border-[#232A40] px-3 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-[#525B72] dark:text-slate-300">
+                  {lang === 'bn' ? 'নোটিশের বিবরণ (Message)' : 'Message'}
+                </label>
+                <textarea
+                  required
+                  rows={3}
+                  maxLength={400}
+                  value={notifMsg}
+                  onChange={(e) => setNotifMsg(e.target.value)}
+                  placeholder={lang === 'bn' ? 'সব প্লেয়ারদের যা জানাতে চাও লিখো...' : 'Write your announcement for players...'}
+                  className="mt-1 w-full rounded-xl bg-[#F4F6FA] dark:bg-[#182035] border border-[#E5E8F0] dark:border-[#232A40] p-3 text-sm"
+                />
+              </div>
+
+              <div className="space-y-2.5 pt-1 border-t border-[#E5E8F0] dark:border-[#232A40]">
+                <label className="text-xs font-extrabold text-[#101323] dark:text-white flex items-center gap-1.5">
+                  <Clock className="h-3.5 w-3.5 text-amber-500" />
+                  {lang === 'bn' ? 'অটো-রিমুভ টাইমার (কতক্ষণ থাকবে)' : 'Auto-Expiry Timer'}
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {expiryPresets.map((preset) => {
+                    const active = notifExpiryPreset === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => setNotifExpiryPreset(preset.id)}
+                        className={`rounded-xl px-2.5 py-1.5 text-[11px] font-bold border transition ${
+                          active
+                            ? 'xr-gradient text-white border-transparent shadow-xs'
+                            : 'bg-[#F4F6FA] dark:bg-[#182035] border-[#E5E8F0] dark:border-[#232A40] text-[#525B72] dark:text-slate-300 hover:border-[var(--xr-primary)]'
+                        }`}
+                      >
+                        {lang === 'bn' ? preset.labelBn : preset.labelEn}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {notifExpiryPreset === 'custom' && (
+                  <input
+                    type="datetime-local"
+                    required
+                    value={notifCustomExpiry}
+                    onChange={(e) => setNotifCustomExpiry(e.target.value)}
+                    className="w-full h-10 rounded-xl bg-[#F4F6FA] dark:bg-[#182035] border border-[#E5E8F0] dark:border-[#232A40] px-3 text-sm"
+                  />
+                )}
+
+                <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800/50 rounded-xl px-3 py-2">
+                  {previewExpiryMs && previewExpiryMs > 0
+                    ? lang === 'bn'
+                      ? `স্বয়ংক্রিয়ভাবে মুছে যাবে: ${formatDateTime(previewExpiryMs, lang)}`
+                      : `Auto-expires: ${formatDateTime(previewExpiryMs, lang)}`
+                    : previewExpiryMs === -1
+                    ? lang === 'bn'
+                      ? 'সঠিক ভবিষ্যতের তারিখ ও সময় বেছে নাও।'
+                      : 'Choose a valid future date & time.'
+                    : lang === 'bn'
+                    ? 'স্থায়ী নোটিশ — তুমি নিজে ডিলিট না করা পর্যন্ত থাকবে।'
+                    : 'Permanent notice — stays until you delete it.'}
+                </p>
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full h-11 rounded-xl xr-gradient text-sm font-extrabold text-white shadow-sm disabled:opacity-50"
+              >
+                {busy
+                  ? lang === 'bn' ? 'পাঠানো হচ্ছে...' : 'Publishing...'
+                  : lang === 'bn' ? 'নোটিশ পাঠাও' : 'Send Notice'}
+              </button>
+            </form>
+
+            {/* All Sent Notices History + Exact Time + Delete */}
+            <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-lg font-extrabold text-[#101323] dark:text-white">
+                    {lang === 'bn' ? `পাঠানো নোটিশ সমূহ (${allNotices.length})` : `Sent Notices (${allNotices.length})`}
+                  </h2>
+                  <p className="text-xs text-[#64748B] mt-0.5">
+                    {lang === 'bn'
+                      ? `সক্রিয়: ${activeNoticesCount}টি · মেয়াদ শেষ: ${expiredNotices.length}টি`
+                      : `Active: ${activeNoticesCount} · Expired: ${expiredNotices.length}`}
+                  </p>
+                </div>
+
+                {expiredNotices.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleClearExpiredNotifs(expiredNotices.map((n) => n.id))}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 px-3 py-1.5 text-xs font-bold text-amber-800 dark:text-amber-200 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {lang === 'bn'
+                      ? `মেয়াদ শেষগুলো মুছো (${expiredNotices.length})`
+                      : `Clear Expired (${expiredNotices.length})`}
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-2.5 max-h-[64vh] overflow-y-auto pr-0.5">
+                {allNotices.map((n) => {
+                  const isExpired = Boolean(n.expiresAtMs && n.expiresAtMs > 0 && n.expiresAtMs <= notifClockMs);
+                  return (
+                    <div
+                      key={n.id}
+                      className={`rounded-2xl border p-3.5 space-y-2 ${
+                        isExpired
+                          ? 'border-amber-200/80 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/15 opacity-80'
+                          : 'border-[#E5E8F0] dark:border-[#232A40] bg-[#F8FAFC] dark:bg-[#161D31]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                            <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 dark:bg-purple-950/50 dark:text-purple-200">
+                              {noticeTypeLabel(n.type)}
+                            </span>
+                            {isExpired ? (
+                              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300">
+                                {lang === 'bn' ? 'মেয়াদ শেষ (লুকানো)' : 'Expired (Hidden)'}
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
+                                {lang === 'bn' ? 'সক্রিয়' : 'Active'}
+                              </span>
+                            )}
+                          </div>
+                          <p className="font-bold text-sm text-[#101323] dark:text-white break-words">{n.title}</p>
+                          <p className="text-xs text-[#4B5565] dark:text-slate-300 mt-0.5 break-words">{n.message}</p>
+                        </div>
+
+                        <div className="shrink-0">
+                          {confirmDeleteNotifId === n.id ? (
+                            <div className="flex flex-col gap-1">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleDeleteNotif(n)}
+                                className="rounded-lg bg-red-600 text-white px-2.5 py-1 text-[11px] font-bold"
+                              >
+                                {lang === 'bn' ? 'নিশ্চিত মুছো' : 'Delete'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteNotifId(null)}
+                                className="rounded-lg border border-[#D8DCE6] dark:border-[#2F3957] px-2.5 py-1 text-[11px] font-semibold text-[#64748B]"
+                              >
+                                {lang === 'bn' ? 'বাতিল' : 'Cancel'}
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => setConfirmDeleteNotifId(n.id)}
+                              className="inline-flex items-center gap-1 rounded-xl bg-red-50 dark:bg-red-950/35 border border-red-200 dark:border-red-900/50 px-2.5 py-1.5 text-[11px] font-bold text-red-600 dark:text-red-300 hover:bg-red-100"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              {lang === 'bn' ? 'মুছো' : 'Delete'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-2 border-t border-[#E5E8F0]/80 dark:border-[#232A40] text-[11px] text-[#64748B]">
+                        <span className="inline-flex items-center gap-1 font-medium">
+                          <Clock className="h-3 w-3 shrink-0" />
+                          {lang === 'bn' ? 'পাঠানো:' : 'Sent:'} {formatDateTime(n.createdAt, lang)}
+                        </span>
+                        <span
+                          className={`font-semibold ${
+                            isExpired ? 'text-red-600 dark:text-red-400' : n.expiresAtMs ? 'text-amber-700 dark:text-amber-300' : 'text-[#64748B]'
+                          }`}
+                        >
+                          {n.expiresAtMs && n.expiresAtMs > 0
+                            ? isExpired
+                              ? lang === 'bn'
+                                ? `শেষ হয়েছে: ${formatDateTime(n.expiresAtMs, lang)}`
+                                : `Expired: ${formatDateTime(n.expiresAtMs, lang)}`
+                              : `${formatTimeRemaining(n.expiresAtMs, notifClockMs, lang)} (${formatDateTime(n.expiresAtMs, lang)})`
+                            : formatTimeRemaining(undefined, notifClockMs, lang)}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {allNotices.length === 0 && (
+                  <p className="py-10 text-center text-sm text-[#64748B]">
+                    {lang === 'bn' ? 'এখনো কোনো নোটিশ পাঠানো হয়নি।' : 'No notices sent yet.'}
+                  </p>
+                )}
+              </div>
+            </div>
           </div>
-          <div>
-            <label className="text-xs font-semibold text-[#525B72]">Title</label>
-            <input required maxLength={100} value={notifTitle} onChange={(e) => setNotifTitle(e.target.value)} className="mt-1 w-full h-10 rounded-xl bg-[#F4F6FA] dark:bg-[#182035] border border-[#E5E8F0] dark:border-[#232A40] px-3 text-sm" />
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-[#525B72]">Message</label>
-            <textarea required rows={3} maxLength={400} value={notifMsg} onChange={(e) => setNotifMsg(e.target.value)} className="mt-1 w-full rounded-xl bg-[#F4F6FA] dark:bg-[#182035] border border-[#E5E8F0] dark:border-[#232A40] p-3 text-sm" />
-          </div>
-          <button type="submit" disabled={busy} className="rounded-xl xr-gradient px-5 py-2.5 text-sm font-semibold text-white">
-            Send Notification
-          </button>
-        </form>
-      )}
+        );
+      })()}
 
       {/* Audit Logs Tab */}
       {tab === 'audit' && (
@@ -2408,42 +3081,98 @@ export const OwnerPanelPage: React.FC<{ onPublished?: (data: PublishedBannerData
             onSubmit={(e) => void handleSaveRole(e)}
             className="w-full max-w-md rounded-2xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] p-6 space-y-4 shadow-2xl"
           >
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold">Manage Role: {roleTarget.displayName}</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-lg font-extrabold truncate">
+                {lang === 'bn' ? `রোল সেট করুন: ${roleTarget.displayName}` : `Manage Role: ${roleTarget.displayName}`}
+              </h3>
               <button type="button" onClick={() => setRoleTarget(null)} className="p-1 text-slate-400">
                 <X className="h-4 w-4" />
               </button>
             </div>
             <div>
-              <label className="text-xs font-semibold text-[#525B72]">Role</label>
-              <select value={roleValue} onChange={(e) => setRoleValue(e.target.value as typeof roleValue)} className="mt-1 w-full h-10 rounded-xl bg-[#F4F6FA] dark:bg-[#182035] border border-[#E5E8F0] dark:border-[#232A40] px-3 text-sm">
-                <option value="user">Regular User</option>
-                <option value="moderator">Moderator</option>
-                <option value="admin">Administrator</option>
-                <option value="owner">Owner</option>
+              <label className="text-xs font-semibold text-[#525B72]">
+                {lang === 'bn' ? 'রোল বেছে নাও' : 'Select Role'}
+              </label>
+              <select
+                value={roleValue}
+                onChange={(e) => setRoleValue(e.target.value as typeof roleValue)}
+                className="mt-1 w-full h-10 rounded-xl bg-[#F4F6FA] dark:bg-[#182035] border border-[#E5E8F0] dark:border-[#232A40] px-3 text-sm"
+              >
+                <option value="user">
+                  {lang === 'bn' ? 'সাধারণ ইউজার (এডমিন ক্ষমতা কেড়ে নাও)' : 'Regular User (Remove Admin)'}
+                </option>
+                <option value="admin">
+                  {lang === 'bn' ? 'এডমিন (Admin)' : 'Administrator'}
+                </option>
+                <option value="moderator">
+                  {lang === 'bn' ? 'মডারেটর (Moderator)' : 'Moderator'}
+                </option>
+                <option value="owner">
+                  {lang === 'bn' ? 'ওনার (Full Owner)' : 'Owner'}
+                </option>
               </select>
             </div>
+            {roleValue === 'user' && (
+              <p className="text-xs text-red-600 dark:text-red-300 bg-red-50 dark:bg-red-950/35 border border-red-200 dark:border-red-900/50 rounded-xl px-3 py-2 font-semibold">
+                {lang === 'bn'
+                  ? 'সেভ করলে এই ইউজারের কাছ থেকে সব এডমিন/মডারেটর ক্ষমতা সরিয়ে নেওয়া হবে।'
+                  : 'Saving will revoke all admin/moderator permissions for this user.'}
+              </p>
+            )}
             {roleValue !== 'user' && (
               <>
                 <div>
-                  <label className="text-xs font-semibold text-[#525B72]">Email Reference</label>
-                  <input type="email" value={roleEmail} onChange={(e) => setRoleEmail(e.target.value)} placeholder="staff@example.com" className="mt-1 w-full h-10 rounded-xl bg-[#F4F6FA] dark:bg-[#182035] border border-[#E5E8F0] dark:border-[#232A40] px-3 text-sm" />
+                  <label className="text-xs font-semibold text-[#525B72]">
+                    {lang === 'bn' ? 'ইমেইল রেফারেন্স' : 'Email Reference'}
+                  </label>
+                  <input
+                    type="email"
+                    value={roleEmail}
+                    onChange={(e) => setRoleEmail(e.target.value)}
+                    placeholder="staff@example.com"
+                    className="mt-1 w-full h-10 rounded-xl bg-[#F4F6FA] dark:bg-[#182035] border border-[#E5E8F0] dark:border-[#232A40] px-3 text-sm"
+                  />
                 </div>
                 {roleValue !== 'owner' && (
-                  <div className="grid grid-cols-1 gap-2 text-xs pt-1">
-                    {(Object.keys(DEFAULT_ADMIN_PERMISSIONS) as (keyof AdminPermissions)[]).map((p) => (
-                      <label key={p} className="flex items-center gap-2 cursor-pointer">
-                        <input type="checkbox" checked={rolePerms[p]} onChange={(e) => setRolePerms({ ...rolePerms, [p]: e.target.checked })} className="accent-[var(--xr-primary)]" />
-                        <span>{p}</span>
-                      </label>
-                    ))}
+                  <div className="space-y-2 pt-1">
+                    <p className="text-xs font-semibold text-[#525B72]">
+                      {lang === 'bn' ? 'কাজের পারমিশনসমূহ:' : 'Permissions:'}
+                    </p>
+                    <div className="grid grid-cols-1 gap-1.5 text-xs">
+                      {(Object.keys(DEFAULT_ADMIN_PERMISSIONS) as (keyof AdminPermissions)[]).map((p) => {
+                        const permLabelsBn: Record<keyof AdminPermissions, string> = {
+                          manageGames: 'গেম যোগ/এডিট/মুছা',
+                          manageApps: 'অ্যাপ ম্যানেজ',
+                          manageCategories: 'ক্যাটাগরি ম্যানেজ',
+                          manageUsers: 'ইউজার ব্লক/আনব্লক',
+                          manageReviews: 'কমেন্ট ও রিপোর্ট ম্যানেজ',
+                          customizeSite: 'সাইট ডিজাইন ও নোটিশ',
+                          viewAuditLogs: 'অ্যাক্টিভিটি লগ দেখা',
+                        };
+                        return (
+                          <label key={p} className="flex items-center gap-2 cursor-pointer rounded-lg px-2 py-1 hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                            <input
+                              type="checkbox"
+                              checked={rolePerms[p]}
+                              onChange={(e) => setRolePerms({ ...rolePerms, [p]: e.target.checked })}
+                              className="accent-[var(--xr-primary)]"
+                            />
+                            <span>{lang === 'bn' ? permLabelsBn[p] : p}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </>
             )}
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setRoleTarget(null)} className="rounded-xl border border-[#E5E8F0] dark:border-[#232A40] px-4 py-2 text-xs font-semibold">Cancel</button>
-              <button type="submit" disabled={busy} className="rounded-xl xr-gradient px-4 py-2 text-xs font-semibold text-white">Save Role</button>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setRoleTarget(null)} className="rounded-xl border border-[#E5E8F0] dark:border-[#232A40] px-4 py-2 text-xs font-semibold">
+                {lang === 'bn' ? 'বাতিল' : 'Cancel'}
+              </button>
+              <button type="submit" disabled={busy} className="rounded-xl xr-gradient px-4 py-2 text-xs font-bold text-white disabled:opacity-50">
+                {lang === 'bn' ? 'সেভ করুন' : 'Save Role'}
+              </button>
             </div>
           </form>
         </div>,

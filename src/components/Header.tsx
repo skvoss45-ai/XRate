@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { COPY } from '../lib/i18n';
-import { formatTimestamp } from '../lib/utils';
+import { formatDateTime, formatTimeRemaining } from '../lib/utils';
 import { BrandLogo } from './BrandLogo';
 import { SafeImage } from './SafeImage';
 
@@ -338,8 +338,13 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu }) => {
                           <p className="mt-0.5 text-xs text-[#525B72] dark:text-slate-400 line-clamp-2">
                             {n.message}
                           </p>
-                          <p className="mt-1 text-[11px] text-[#94A3B8]">
-                            {formatTimestamp(n.createdAt)}
+                          <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#94A3B8]">
+                            <span>{formatDateTime(n.createdAt, lang)}</span>
+                            {n.expiresAtMs && n.expiresAtMs > 0 ? (
+                              <span className="text-amber-600 dark:text-amber-400 font-medium">
+                                · {formatTimeRemaining(n.expiresAtMs, Date.now(), lang)}
+                              </span>
+                            ) : null}
                           </p>
                         </button>
                       ))

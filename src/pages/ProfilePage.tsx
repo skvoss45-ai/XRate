@@ -302,31 +302,83 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
         </div>
       </div>
 
+      {/* Blocked account banner if suspended */}
+      {publicProfile?.suspended && (
+        <div className="rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 p-4 flex items-start gap-3">
+          <Shield className="h-5 w-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+          <div className="min-w-0">
+            <p className="font-display text-sm font-extrabold text-rose-900 dark:text-rose-200">
+              {lang === 'bn' ? 'আপনার অ্যাকাউন্টটি সাময়িকভাবে ব্লক করা হয়েছে' : 'Your account is currently suspended'}
+            </p>
+            <p className="text-xs text-rose-700/90 dark:text-rose-300 mt-0.5">
+              {lang === 'bn'
+                ? 'এই অবস্থায় কমেন্ট, রেটিং, লাইক বা ফেভারিট করা যাবে না। প্রয়োজনে যোগাযোগ পেজ থেকে ওনারকে জানান।'
+                : 'Commenting, rating, liking, and favoriting are paused. Reach out via the Contact page if you need help.'}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Prominent Owner-Only Panel Card at TOP of Settings (100% hidden from regular users & guests) */}
       {isOwner && mode === 'settings' && (
-        <div className="xr-anim-fade-up rounded-2xl bg-gradient-to-r from-[#2E1065] via-[#3B0764] to-[#1E3A8A] border border-purple-400/40 p-5 text-white shadow-lg flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-start gap-3 min-w-0">
-            <span className="h-11 w-11 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
-              <Shield className="h-5 w-5 text-amber-300" />
-            </span>
-            <div className="min-w-0">
-              <h2 className="font-display text-base sm:text-lg font-extrabold">
-                X Rate Owner Panel
-              </h2>
-              <p className="text-xs text-purple-100/90 mt-0.5 leading-relaxed">
-                {lang === 'bn'
-                  ? 'শুধু আপনার ভেরিফায়েড ওনার ইমেইলেই এই অপশনটি দেখা যায় — সাধারণ ইউজাররা এটি দেখতে পারে না।'
-                  : 'Visible strictly to your verified Owner email — hidden from all regular users.'}
-              </p>
+        <div className="xr-anim-fade-up rounded-2xl bg-gradient-to-r from-[#2E1065] via-[#3B0764] to-[#1E3A8A] border border-purple-400/40 p-5 text-white shadow-lg space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-start gap-3 min-w-0">
+              <span className="h-11 w-11 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+                <Shield className="h-5 w-5 text-amber-300" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="font-display text-base sm:text-lg font-extrabold">
+                  X Rate Owner Panel
+                </h2>
+                <p className="text-xs text-purple-100/90 mt-0.5 leading-relaxed">
+                  {lang === 'bn'
+                    ? 'শুধু আপনার ভেরিফায়েড ওনার ইমেইলেই এই অপশনগুলো দেখা যায় — সাধারণ ইউজাররা এগুলো দেখতে পারে না।'
+                    : 'Visible strictly to your verified Owner email — hidden from all regular users.'}
+                </p>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => navigate({ page: 'owner' })}
+              className="xr-btn-press rounded-xl bg-white text-[#2E1065] px-4 py-2.5 text-xs sm:text-sm font-extrabold shadow-md hover:bg-purple-50 transition shrink-0"
+            >
+              {lang === 'bn' ? 'Owner Panel খুলুন →' : 'Open Owner Panel →'}
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => navigate({ page: 'owner' })}
-            className="xr-btn-press rounded-xl bg-white text-[#2E1065] px-4 py-2.5 text-xs sm:text-sm font-extrabold shadow-md hover:bg-purple-50 transition shrink-0"
-          >
-            {lang === 'bn' ? 'Owner Panel খুলুন →' : 'Open Owner Panel →'}
-          </button>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-white/15">
+            <button
+              type="button"
+              onClick={() => navigate({ page: 'owner', section: 'users' })}
+              className="xr-btn-press rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 px-3.5 py-2.5 text-left transition flex items-center gap-2.5"
+            >
+              <Shield className="h-4 w-4 text-amber-300 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold truncate">
+                  {lang === 'bn' ? 'এডমিন দিন / কেড়ে নিন ও ইউজার ব্লক' : 'Manage Admins & Block Users'}
+                </p>
+                <p className="text-[10px] text-purple-100/80 truncate">
+                  {lang === 'bn' ? 'এডমিন রোল ও ব্লক/আনব্লক কন্ট্রোল' : 'Grant or revoke admin & suspend users'}
+                </p>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate({ page: 'owner', section: 'notifications' })}
+              className="xr-btn-press rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 px-3.5 py-2.5 text-left transition flex items-center gap-2.5"
+            >
+              <Bell className="h-4 w-4 text-sky-300 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold truncate">
+                  {lang === 'bn' ? 'নোটিশ ও অটো-টাইমার' : 'Notices & Auto-Expiry'}
+                </p>
+                <p className="text-[10px] text-purple-100/80 truncate">
+                  {lang === 'bn' ? 'নোটিশ দিন, সময় সেট করুন বা ডিলিট করুন' : 'Send, schedule expiry, or delete notices'}
+                </p>
+              </div>
+            </button>
+          </div>
         </div>
       )}
 

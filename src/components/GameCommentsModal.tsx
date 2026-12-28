@@ -19,6 +19,7 @@ import {
   POSITIVE_QUICK_COMMENTS_EN,
 } from '../lib/commentModeration';
 import {
+  deleteOwnReview,
   fetchItemReviews,
   fetchUserRating,
   fetchUserReviewLikes,
@@ -28,6 +29,7 @@ import {
   toggleReviewLike,
 } from '../lib/db';
 import { getFriendlyErrorMessage } from '../lib/firebase';
+import { recordAppIssue } from '../lib/siteHealth';
 import { playClick, playSuccess } from '../lib/sounds';
 import { formatTimestamp, toMillis } from '../lib/utils';
 import type { CatalogItem, ReportRecord, ReviewRecord } from '../types';
@@ -87,10 +89,6 @@ export const GameCommentsModal: React.FC<GameCommentsModalProps> = ({ item, onCl
   const [reporting, setReporting] = useState(false);
 
   const canModerate = isOwner || hasPerm('manageReviews');
-  const myExisting = useMemo(
-    () => (firebaseUser ? reviews.find((r) => r.userId === firebaseUser.uid) : undefined),
-    [reviews, firebaseUser],
-  );
 
   useEffect(() => {
     if (!item) return;
@@ -110,7 +108,6 @@ export const GameCommentsModal: React.FC<GameCommentsModalProps> = ({ item, onCl
     if (cached && firebaseUser) {
       const mineCached = cached.find((r) => r.userId === firebaseUser.uid);
       if (mineCached) {
-        setDraft(mineCached.comment);
         setStars(Math.max(1, Math.min(5, Math.round(mineCached.stars || 5))));
       }
     }
@@ -134,15 +131,12 @@ export const GameCommentsModal: React.FC<GameCommentsModalProps> = ({ item, onCl
         setReviews(list);
         if (firebaseUser) {
           setLikedIds(new Set(myLikes));
-          const mine = list.find((r) => r.userId === firebaseUser.uid);
-          if (mine) {
-            setDraft(mine.comment);
-            setStars(Math.max(1, Math.min(5, Math.round(mine.stars || myRating || 5))));
-          } else if (myRating >= 1) {
+          if (myRating >= 1) {
             setStars(myRating);
           }
         }
-      } catch {
+      } catch (err) {
+        recordAppIssue('comment', err);
         if (active && !cached) setReviews([]);
       } finally {
         if (active) setLoading(false);
@@ -228,43 +222,25 @@ export const GameCommentsModal: React.FC<GameCommentsModalProps> = ({ item, onCl
         itemTitle: item.title,
         stars,
         comment: draft.trim(),
-        knownExists: Boolean(myExisting),
       });
       setReviews((prev) => {
-        const existingIdx = prev.findIndex((r) => r.userId === firebaseUser.uid);
-        const next =
-          existingIdx >= 0
-            ? prev.map((r, i) =>
-                i === existingIdx
-                  ? {
-                      ...r,
-                      stars: saved.stars,
-                      comment: saved.comment,
-                      username: saved.username,
-                      userPhotoUrl: saved.userPhotoUrl,
-                      updatedAt: saved.updatedAt,
-                    }
-                  : r,
-              )
-            : [saved, ...prev];
+        const next = [saved, ...prev];
         commentsCache.set(item.id, next);
         return next;
       });
+      setDraft('');
       if (ratingStats) {
         patchItemStats(item.id, ratingStats);
       }
       playSuccess();
       showToast(
-        myExisting
-          ? lang === 'bn'
-            ? 'তোমার কমেন্ট আপডেট হয়েছে!'
-            : 'Your comment was updated!'
-          : lang === 'bn'
+        lang === 'bn'
           ? 'তোমার সুন্দর কমেন্ট যোগ হয়েছে!'
           : 'Your comment has been posted!',
         'success',
       );
     } catch (error) {
+      recordAppIssue('comment', error);
       showToast(
         getFriendlyErrorMessage(
           error,
@@ -340,10 +316,15 @@ export const GameCommentsModal: React.FC<GameCommentsModalProps> = ({ item, onCl
     }
   };
 
-  const handleOwnerDelete = async (rev: ReviewRecord) => {
-    if (!actorInfo) return;
+  const handleDeleteComment = async (rev: ReviewRecord) => {
+    const isMine = firebaseUser?.uid === rev.userId;
+    if (!isMine && !canModerate) return;
     try {
-      await moderateReview(rev.id, 'delete', actorInfo);
+      if (canModerate && actorInfo && !isMine) {
+        await moderateReview(rev.id, 'delete', actorInfo);
+      } else {
+        await deleteOwnReview(rev.id);
+      }
       setReviews((prev) => {
         const next = prev.filter((r) => r.id !== rev.id);
         commentsCache.set(item.id, next);
@@ -354,6 +335,7 @@ export const GameCommentsModal: React.FC<GameCommentsModalProps> = ({ item, onCl
         'success',
       );
     } catch (error) {
+      recordAppIssue('comment', error);
       showToast(
         getFriendlyErrorMessage(error, lang === 'bn' ? 'কমেন্ট ডিলিট করা যায়নি।' : 'Could not delete comment.'),
         'error',
@@ -533,10 +515,10 @@ export const GameCommentsModal: React.FC<GameCommentsModalProps> = ({ item, onCl
                           <Flag className="h-3.5 w-3.5" />
                         </button>
                       )}
-                      {canModerate && (
+                      {(canModerate || isMine) && (
                         <button
                           type="button"
-                          onClick={() => void handleOwnerDelete(rev)}
+                          onClick={() => void handleDeleteComment(rev)}
                           className="p-1.5 rounded-full text-[#94A3B8] hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/35 transition"
                           aria-label="Delete comment"
                           title={lang === 'bn' ? 'কমেন্ট ডিলিট করো' : 'Delete comment'}
@@ -670,7 +652,7 @@ export const GameCommentsModal: React.FC<GameCommentsModalProps> = ({ item, onCl
                   ) : (
                     <>
                       <Send className="h-3.5 w-3.5" />
-                      <span>{myExisting ? (lang === 'bn' ? 'আপডেট' : 'Update') : lang === 'bn' ? 'পাঠাও' : 'Post'}</span>
+                      <span>{lang === 'bn' ? 'পাঠাও' : 'Post'}</span>
                     </>
                   )}
                 </button>
@@ -684,8 +666,8 @@ export const GameCommentsModal: React.FC<GameCommentsModalProps> = ({ item, onCl
                 ) : (
                   <p className="text-[10px] text-[#94A3B8]">
                     {lang === 'bn'
-                      ? 'প্রতি গেমে ১টি কমেন্ট রাখা যায় (যেকোনো সময় আপডেট করতে পারবে)'
-                      : '1 active comment per game (update anytime)'}
+                      ? 'যত খুশি তত সুন্দর কমেন্ট করতে পারো!'
+                      : 'Post as many friendly comments as you like!'}
                   </p>
                 )}
                 <span className="text-[10px] text-[#94A3B8] tabular-nums shrink-0">{draft.length}/500</span>

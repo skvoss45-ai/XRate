@@ -12,7 +12,7 @@ const OFFER_DISMISSED_SESSION_KEY = 'xrate_login_offer_dismissed_v1';
  * for returning/guest visitors who haven't signed in yet.
  */
 export const LoginOfferSheet: React.FC = () => {
-  const { authReady, firebaseUser, route, signIn, lang } = useApp();
+  const { authReady, firebaseUser, route, openAuthPrompt, lang } = useApp();
   const [open, setOpen] = useState(false);
   const [visitCount, setVisitCount] = useState(1);
 
@@ -56,7 +56,7 @@ export const LoginOfferSheet: React.FC = () => {
     }
   };
 
-  const handleLogin = async () => {
+  const handleLogin = () => {
     playClick();
     setOpen(false);
     try {
@@ -64,7 +64,7 @@ export const LoginOfferSheet: React.FC = () => {
     } catch {
       // ignore
     }
-    await signIn();
+    openAuthPrompt();
   };
 
   const heading =

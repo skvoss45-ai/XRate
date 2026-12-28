@@ -105,6 +105,113 @@ export function isBootstrappedOwnerEmail(email: string | null | undefined): bool
   return (BOOTSTRAPPED_OWNER_EMAILS as readonly string[]).includes(normalized);
 }
 
+const pendingDisplayNames = new Map<string, string>();
+
+export function consumePendingDisplayName(uid: string): string | null {
+  const val = pendingDisplayNames.get(uid) ?? null;
+  if (val !== null) pendingDisplayNames.delete(uid);
+  return val;
+}
+
+export function isMobileDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent || '');
+}
+
+export function isInAppBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /(FBAN|FBAV|FB_IAB|Instagram|Messenger|WhatsApp|Line\/|TikTok|BytedanceWebview|Telegram|; wv\)|WebView)/i.test(ua);
+}
+
+export function isEmbeddedIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export function getFriendlyAuthErrorMessage(error: unknown, lang: 'bn' | 'en' = 'bn'): string {
+  const raw = error instanceof Error ? error.message : String(error || '');
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const hay = `${code} ${raw}`.toLowerCase();
+
+  if (hay.includes('operation-not-allowed')) {
+    return lang === 'bn'
+      ? 'Firebase Console-এ Email/Password লগইন চালু নেই। ওনার হিসেবে Firebase Console → Authentication → Sign-in method → Email/Password চালু করুন, অথবা উপরের Google বাটন ব্যবহার করুন।'
+      : 'Email/Password sign-in is disabled in Firebase Console. Enable it under Authentication → Sign-in method → Email/Password, or use Continue with Google.';
+  }
+  if (hay.includes('popup-blocked')) {
+    return lang === 'bn'
+      ? 'মোবাইল বা ব্রাউজার Google লগইন পপআপ ব্লক করেছে! সাইটের লিংক কপি করে Chrome / Safari ব্রাউজারে খুলুন, অথবা নিচে নাম ও ইমেইল দিয়ে অ্যাকাউন্ট খুলুন।'
+      : 'Your browser blocked the Google sign-in popup. Copy the link and open it in Chrome/Safari, or sign up with Name & Email below.';
+  }
+  if (hay.includes('operation-not-supported-in-this-environment')) {
+    return lang === 'bn'
+      ? 'এই ইন-অ্যাপ ব্রাউজারে Google পপআপ সাপোর্ট করে না। দয়া করে Chrome বা Safari ব্রাউজারে ওয়েবসাইটটি খুলুন, অথবা নিচে ইমেইল দিয়ে অ্যাকাউন্ট খুলুন।'
+      : 'Google popup sign-in is not supported in this in-app browser. Open this site in Chrome/Safari, or use Email Sign-Up below.';
+  }
+  if (hay.includes('unauthorized-domain')) {
+    return lang === 'bn'
+      ? 'এই ডোমেইনটি এখনো Firebase Authorized Domains-এ যোগ করা হয়নি। Firebase Console → Authentication → Settings → Authorized domains-এ এই সাইটের ডোমেইনটি যোগ করুন।'
+      : 'This domain is not authorized for Firebase sign-in yet. Add this hostname in Firebase Console → Authentication → Settings → Authorized domains.';
+  }
+  if (hay.includes('popup-closed-by-user')) {
+    return lang === 'bn'
+      ? 'Google লগইন সম্পন্ন হওয়ার আগেই উইন্ডোটি বন্ধ হয়েছে। আবার চেষ্টা করুন।'
+      : 'Sign-in window was closed before finishing. Please try again.';
+  }
+  if (hay.includes('cancelled-popup-request')) {
+    return lang === 'bn'
+      ? 'আরেকটি লগইন উইন্ডো চালু ছিল। একটু অপেক্ষা করে আবার চাপুন।'
+      : 'Another sign-in prompt interrupted this one. Please tap again.';
+  }
+  if (hay.includes('network-request-failed')) {
+    return lang === 'bn'
+      ? 'ইন্টারনেট সংযোগে সমস্যা হচ্ছে। নেট চেক করে আবার চেষ্টা করুন।'
+      : 'Network connection error. Check your internet and try again.';
+  }
+  if (hay.includes('invalid-credential') || hay.includes('wrong-password') || hay.includes('user-not-found')) {
+    return lang === 'bn'
+      ? 'ইমেইল বা পাসওয়ার্ড সঠিক নয়।'
+      : 'Incorrect email or password.';
+  }
+  if (hay.includes('invalid-email')) {
+    return lang === 'bn'
+      ? 'সঠিক ইমেইল ঠিকানা লিখুন (যেমন: name@gmail.com)।'
+      : 'Please enter a valid email address (e.g. name@gmail.com).';
+  }
+  if (hay.includes('email-already-in-use')) {
+    return lang === 'bn'
+      ? 'এই ইমেইলে আগেই অ্যাকাউন্ট খোলা আছে — লগইন অপশন ব্যবহার করুন।'
+      : 'An account already exists with this email. Please sign in instead.';
+  }
+  if (hay.includes('weak-password')) {
+    return lang === 'bn'
+      ? 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।'
+      : 'Password must be at least 6 characters long.';
+  }
+  if (hay.includes('too-many-requests')) {
+    return lang === 'bn'
+      ? 'অনেকবার চেষ্টা হয়েছে — কয়েক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।'
+      : 'Too many attempts. Please wait a few minutes and try again.';
+  }
+  if (hay.includes('account-exists-with-different-credential')) {
+    return lang === 'bn'
+      ? 'এই ইমেইলে অন্য পদ্ধতিতে অ্যাকাউন্ট আছে। আগে যেভাবে খুলেছিলেন সেভাবে লগইন করুন।'
+      : 'This email is already linked with a different sign-in method.';
+  }
+  return getFriendlyErrorMessage(
+    error,
+    lang === 'bn' ? 'লগইন করা যায়নি। আবার চেষ্টা করুন।' : 'Sign-in failed. Please try again.',
+  );
+}
+
 export async function signInWithGoogle(): Promise<User> {
   const result = await signInWithPopup(auth, googleProvider);
   return result.user;
@@ -120,9 +227,12 @@ export async function signUpWithEmail(
   password: string,
   displayName?: string,
 ): Promise<User> {
+  const cleanName = (displayName || '').trim().slice(0, 48);
   const result = await createUserWithEmailAndPassword(auth, email.trim(), password);
-  if (displayName && displayName.trim()) {
-    await updateProfile(result.user, { displayName: displayName.trim().slice(0, 48) }).catch(() => {});
+  if (cleanName) {
+    // Store immediately so onAuthStateChanged -> syncUserProfile picks up the real chosen name
+    pendingDisplayNames.set(result.user.uid, cleanName);
+    await updateProfile(result.user, { displayName: cleanName }).catch(() => {});
   }
   return result.user;
 }
@@ -205,7 +315,13 @@ export function getFriendlyErrorMessage(error: unknown, fallback = 'Something we
         return 'Sign-in window was closed before completing.';
       }
       if (error.message.includes('popup-blocked')) {
-        return 'Please allow popups for this site to sign in with Google.';
+        return 'Browser blocked the Google sign-in popup. Try Chrome/Safari or Email sign-up.';
+      }
+      if (error.message.includes('operation-not-supported-in-this-environment')) {
+        return 'Google popup sign-in is blocked in this in-app browser. Open in Chrome/Safari or use Email sign-up.';
+      }
+      if (error.message.includes('unauthorized-domain')) {
+        return 'This domain is not authorized in Firebase Console yet.';
       }
       if (error.message.includes('Quota exceeded')) {
         return 'Daily database quota reached. Quota resets at midnight Pacific time.';

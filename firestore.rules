@@ -329,12 +329,13 @@ service cloud.firestore {
 
     function isValidNotification(data) {
       return data.keys().hasAll(['recipientUid', 'title', 'message', 'type', 'createdBy', 'createdAt'])
-        && data.keys().hasOnly(['recipientUid', 'title', 'message', 'type', 'linkItemId', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['recipientUid', 'title', 'message', 'type', 'linkItemId', 'expiresAtMs', 'createdBy', 'createdAt'])
         && data.recipientUid is string && data.recipientUid.size() <= 128
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 400
         && data.type in ['new_game', 'featured', 'account', 'system']
         && isOptString(data, 'linkItemId', 128)
+        && (!('expiresAtMs' in data) || (data.expiresAtMs is number && data.expiresAtMs >= 0))
         && data.createdBy is string && data.createdBy.size() <= 128
         && data.createdAt is timestamp;
     }
@@ -609,7 +610,6 @@ service cloud.firestore {
       allow create: if isValidId(reviewId) && isSignedIn()
         && isValidReview(incoming())
         && incoming().userId == request.auth.uid
-        && reviewId == request.auth.uid + '_' + incoming().itemId
         && incoming().likesCount == 0
         && incoming().reportedCount == 0
         && incoming().hidden == false
@@ -712,7 +712,7 @@ service cloud.firestore {
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if isValidId(notifId) && isRoleOwner();
+      allow delete: if isValidId(notifId) && (hasAdminPerm('customizeSite') || hasAdminPerm('manageGames') || isRoleOwner());
     }
 
     match /reports/{reportId} {

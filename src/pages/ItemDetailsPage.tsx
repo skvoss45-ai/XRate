@@ -33,6 +33,7 @@ import {
 } from '../lib/commentModeration';
 import { playPlay, playSuccess } from '../lib/sounds';
 import {
+  deleteOwnReview,
   fetchGameScores,
   fetchItemReviews,
   fetchUserRating,
@@ -44,6 +45,7 @@ import {
   toggleReviewLike,
 } from '../lib/db';
 import { getFriendlyErrorMessage } from '../lib/firebase';
+import { recordAppIssue } from '../lib/siteHealth';
 import { COPY } from '../lib/i18n';
 import {
   formatCompact,
@@ -242,7 +244,6 @@ export const ItemDetailsPage: React.FC = () => {
       return;
     }
     const chosenStars = myStars >= 1 ? myStars : 5;
-    const knownExists = reviews.some((r) => r.userId === firebaseUser.uid);
     setSubmittingReview(true);
     try {
       const { review: saved, ratingStats } = await submitReview({
@@ -253,39 +254,20 @@ export const ItemDetailsPage: React.FC = () => {
         itemTitle: item.title,
         stars: chosenStars,
         comment: comment.trim(),
-        knownExists,
       });
       setMyStars(chosenStars);
       setComment('');
-      setReviews((prev) => {
-        const idx = prev.findIndex((r) => r.userId === firebaseUser.uid);
-        if (idx >= 0) {
-          return prev.map((r, i) =>
-            i === idx
-              ? {
-                  ...r,
-                  stars: saved.stars,
-                  comment: saved.comment,
-                  username: saved.username,
-                  userPhotoUrl: saved.userPhotoUrl,
-                  updatedAt: saved.updatedAt,
-                }
-              : r,
-          );
-        }
-        return [saved, ...prev];
-      });
+      setReviews((prev) => [saved, ...prev]);
       if (ratingStats) {
         patchItemStats(item.id, ratingStats);
       }
       playSuccess();
       showToast(
-        knownExists
-          ? lang === 'bn' ? 'তোমার কমেন্ট আপডেট হয়েছে!' : 'Comment updated!'
-          : lang === 'bn' ? 'তোমার সুন্দর কমেন্ট যোগ হয়েছে!' : 'Comment submitted!',
+        lang === 'bn' ? 'তোমার সুন্দর কমেন্ট যোগ হয়েছে!' : 'Comment posted!',
         'success',
       );
     } catch (error) {
+      recordAppIssue('comment', error);
       showToast(
         getFriendlyErrorMessage(error, lang === 'bn' ? 'কমেন্ট পাঠানো যায়নি।' : 'Could not submit comment.'),
         'error',
@@ -296,12 +278,18 @@ export const ItemDetailsPage: React.FC = () => {
   };
 
   const handleDeleteReview = async (rev: ReviewRecord) => {
-    if (!actorInfo) return;
+    const isMine = firebaseUser?.uid === rev.userId;
+    if (!isMine && !canModerate) return;
     try {
-      await moderateReview(rev.id, 'delete', actorInfo);
+      if (canModerate && actorInfo && !isMine) {
+        await moderateReview(rev.id, 'delete', actorInfo);
+      } else {
+        await deleteOwnReview(rev.id);
+      }
       setReviews((prev) => prev.filter((r) => r.id !== rev.id));
       showToast(lang === 'bn' ? 'কমেন্টটি ডিলিট করা হয়েছে।' : 'Comment deleted.', 'success');
     } catch (error) {
+      recordAppIssue('comment', error);
       showToast(
         getFriendlyErrorMessage(error, lang === 'bn' ? 'কমেন্ট ডিলিট করা যায়নি।' : 'Could not delete comment.'),
         'error',
@@ -865,8 +853,8 @@ export const ItemDetailsPage: React.FC = () => {
                     ) : (
                       <span className="text-xs text-[#64748B]">
                         {lang === 'bn'
-                          ? 'প্রতি গেমে ১টি কমেন্ট রাখা যায় (যেকোনো সময় আপডেট করতে পারবে)।'
-                          : 'One active comment per game (update anytime).'}
+                          ? 'যত খুশি তত সুন্দর কমেন্ট করতে পারো!'
+                          : 'Post as many friendly comments as you like!'}
                       </span>
                     )}
                     <button
@@ -932,7 +920,7 @@ export const ItemDetailsPage: React.FC = () => {
                           >
                             <Flag className="h-3.5 w-3.5" />
                           </button>
-                          {canModerate && (
+                          {(canModerate || firebaseUser?.uid === rev.userId) && (
                             <button
                               type="button"
                               onClick={() => void handleDeleteReview(rev)}

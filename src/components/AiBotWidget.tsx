@@ -4,6 +4,7 @@ import { RotateCcw, Send, ShieldAlert, ShieldCheck, Volume2, VolumeX, X } from '
 import { useApp } from '../context/AppContext';
 import { COPY } from '../lib/i18n';
 import {
+  buildClientDiagnostics,
   formatHealthReportReply,
   isHealthCheckQuery,
   scanSiteHealth,
@@ -74,6 +75,7 @@ export const AiBotWidget: React.FC = () => {
     categories,
     isOwner,
     isUsingStarterPreview,
+    firebaseUser,
     siteSettings,
     aiBotOpen,
     aiBotPrefill,
@@ -101,9 +103,11 @@ export const AiBotWidget: React.FC = () => {
             categories,
             siteSettings,
             isUsingStarterPreview,
+            isSignedIn: Boolean(firebaseUser),
+            soundEnabled,
           })
         : [],
-    [isOwner, items, allItemsForAdmin, categories, siteSettings, isUsingStarterPreview],
+    [isOwner, items, allItemsForAdmin, categories, siteSettings, isUsingStarterPreview, firebaseUser, soundEnabled],
   );
   const ownerAlertedRef = useRef(false);
 
@@ -378,8 +382,12 @@ export const AiBotWidget: React.FC = () => {
     setMessages((prev) => [...prev, userMsg]);
     setInput('');
 
-    // Strictly Owner-only live website diagnostics reply (never runs or leaks for regular users)
-    if (isOwner && isHealthCheckQuery(clean)) {
+    // Strictly Owner-only live website diagnostics report for direct site scans or when active errors exist
+    const isDirectSiteScan =
+      /(সম্পূর্ণ\s*রিপোর্ট|ওয়েবসাইটে\s*কোনো|ওয়েবসাইটে\s*কোনো|সাইট\s*চেক|হেলথ\s*রিপোর্ট|স্ক্যান|অডিট|check\s*(if\s*there\s*are\s*any\s*)?(error|issue|site)|site\s*check|health\s*report|audit|full\s*scan)/i.test(
+        clean,
+      );
+    if (isOwner && (isDirectSiteScan || (isHealthCheckQuery(clean) && ownerIssues.some((i) => i.severity === 'error')))) {
       const report = formatHealthReportReply(ownerIssues, lang);
       window.setTimeout(() => {
         setMessages((prev) => [
@@ -397,6 +405,13 @@ export const AiBotWidget: React.FC = () => {
     setLoading(true);
 
     try {
+      const activeSeason = siteSettings.seasonEffect || 'none';
+      const diagnostics = buildClientDiagnostics({
+        isSignedIn: Boolean(firebaseUser),
+        soundEnabled,
+        activeSeason,
+      });
+
       const res = await fetch('/api/ai-bot', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -407,6 +422,7 @@ export const AiBotWidget: React.FC = () => {
           activePage: route.page,
           activeItemTitle: activeItem?.title || '',
           catalog: publicCatalogPayload,
+          diagnostics,
           history: nextHistory.slice(0, -1),
           founder: siteSettings.founderProfile
             ? {

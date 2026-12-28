@@ -248,6 +248,7 @@ export interface NotificationRecord {
   message: string;
   type: 'new_game' | 'featured' | 'account' | 'system';
   linkItemId: string;
+  expiresAtMs?: number;
   createdBy: string;
   createdAt?: unknown;
 }

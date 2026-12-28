@@ -24,6 +24,7 @@ import {
   STARTER_CATALOG_ITEMS,
 } from './catalogDefaults';
 import {
+  consumePendingDisplayName,
   db,
   handleFirestoreError,
   isBootstrappedOwnerEmail,
@@ -31,7 +32,7 @@ import {
 } from './firebase';
 import { moderateComment } from './commentModeration';
 import { computeLevelFromXp } from './progression';
-import { isSafeImageUrl, makeSafeId, sanitizeHref, slugify } from './utils';
+import { isSafeImageUrl, makeSafeId, sanitizeHref, slugify, toMillis } from './utils';
 import type {
   AdminPermissions,
   AdminRoleRecord,
@@ -448,8 +449,9 @@ export async function syncUserProfile(user: User): Promise<{
     ]);
 
     let publicProfile: UserPublic;
+    const pendingName = consumePendingDisplayName(uid);
     if (!pubSnap.exists()) {
-      const displayName = (user.displayName || email.split('@')[0] || 'Player').slice(0, 80);
+      const displayName = (pendingName || user.displayName || email.split('@')[0] || 'Player').slice(0, 80);
       const username = (email.split('@')[0] || 'player').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 48) || 'player';
       const initialRole = isBootstrappedOwner ? 'owner' : 'user';
       const photoUrl = sanitizeUrlField(user.photoURL ?? '');
@@ -481,11 +483,22 @@ export async function syncUserProfile(user: User): Promise<{
       };
     } else {
       publicProfile = pubSnap.data() as UserPublic;
-      // Keep original Google/account profile photo synced so leaderboard always displays real avatar
+      // Keep original Google/account profile photo & freshly chosen signup name synced
       const freshPhoto = sanitizeUrlField(user.photoURL ?? '');
+      const patch: Record<string, unknown> = {};
       if (freshPhoto && !publicProfile.photoUrl) {
-        await updateDoc(pubRef, { photoUrl: freshPhoto, updatedAt: serverTimestamp() }).catch(() => {});
-        publicProfile = { ...publicProfile, photoUrl: freshPhoto };
+        patch.photoUrl = freshPhoto;
+      }
+      if (pendingName && publicProfile.displayName !== pendingName) {
+        patch.displayName = pendingName.slice(0, 80);
+      }
+      if (Object.keys(patch).length > 0) {
+        await updateDoc(pubRef, { ...patch, updatedAt: serverTimestamp() }).catch(() => {});
+        publicProfile = {
+          ...publicProfile,
+          ...(typeof patch.photoUrl === 'string' ? { photoUrl: patch.photoUrl } : {}),
+          ...(typeof patch.displayName === 'string' ? { displayName: patch.displayName } : {}),
+        };
       }
     }
 
@@ -715,8 +728,8 @@ export async function submitRating(
 export async function fetchItemReviews(itemId: string, includeHidden = false): Promise<ReviewRecord[]> {
   try {
     const q = includeHidden
-      ? query(collection(db, 'reviews'), where('itemId', '==', itemId), limit(100))
-      : query(collection(db, 'reviews'), where('itemId', '==', itemId), where('hidden', '==', false), limit(100));
+      ? query(collection(db, 'reviews'), where('itemId', '==', itemId), limit(200))
+      : query(collection(db, 'reviews'), where('itemId', '==', itemId), where('hidden', '==', false), limit(200));
     const snap = await getDocs(q);
     return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ReviewRecord, 'id'>) }));
   } catch (error) {
@@ -750,7 +763,7 @@ export async function submitReview(input: {
   itemTitle: string;
   stars: number;
   comment: string;
-  knownExists?: boolean;
+  editReviewId?: string;
 }): Promise<{
   review: ReviewRecord;
   ratingStats: { avgRating: number; ratingCount: number } | null;
@@ -759,7 +772,8 @@ export async function submitReview(input: {
   if (!safety.ok) {
     throw new Error(safety.messageBn);
   }
-  const reviewId = `${input.userId}_${input.itemId}`;
+  const isEdit = Boolean(input.editReviewId && input.editReviewId.trim());
+  const reviewId = isEdit ? input.editReviewId!.trim() : doc(collection(db, 'reviews')).id;
   const ref = doc(db, 'reviews', reviewId);
   const cleanStars = Math.max(1, Math.min(5, Math.round(input.stars)));
   const cleanComment = input.comment.trim().slice(0, 1200);
@@ -769,39 +783,14 @@ export async function submitReview(input: {
 
   let savedReview: ReviewRecord;
   try {
-    const existsAlready =
-      typeof input.knownExists === 'boolean' ? input.knownExists : (await getDoc(ref)).exists();
-
-    if (existsAlready) {
-      try {
-        await updateDoc(ref, {
-          stars: cleanStars,
-          comment: cleanComment,
-          username: cleanUsername,
-          userPhotoUrl: cleanPhotoUrl,
-          updatedAt: serverTimestamp(),
-        });
-      } catch (updateErr) {
-        const msg = updateErr instanceof Error ? updateErr.message : String(updateErr);
-        if (msg.includes('No document to update') || msg.includes('not-found')) {
-          await setDoc(ref, {
-            userId: input.userId,
-            username: cleanUsername,
-            userPhotoUrl: cleanPhotoUrl,
-            itemId: input.itemId,
-            itemTitle: cleanItemTitle,
-            stars: cleanStars,
-            comment: cleanComment,
-            likesCount: 0,
-            reportedCount: 0,
-            hidden: false,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          throw updateErr;
-        }
-      }
+    if (isEdit) {
+      await updateDoc(ref, {
+        stars: cleanStars,
+        comment: cleanComment,
+        username: cleanUsername,
+        userPhotoUrl: cleanPhotoUrl,
+        updatedAt: serverTimestamp(),
+      });
       savedReview = {
         id: reviewId,
         userId: input.userId,
@@ -860,6 +849,14 @@ export async function submitReview(input: {
   }
 
   return { review: savedReview, ratingStats };
+}
+
+export async function deleteOwnReview(reviewId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'reviews', reviewId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `reviews/${reviewId}`);
+  }
 }
 
 export async function toggleReviewLike(uid: string, reviewId: string, currentlyLiked: boolean): Promise<boolean> {
@@ -1065,39 +1062,94 @@ export async function fetchActiveSessionCounts(): Promise<Record<string, number>
 // ---- Notifications & Contact ----
 export async function fetchNotifications(uid?: string): Promise<NotificationRecord[]> {
   try {
-    const qAll = query(collection(db, 'notifications'), where('recipientUid', '==', 'all'), limit(30));
+    const qAll = query(collection(db, 'notifications'), where('recipientUid', '==', 'all'), limit(50));
+    const list: NotificationRecord[] = [];
     if (!uid) {
       const snapAll = await getDocs(qAll);
-      return snapAll.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<NotificationRecord, 'id'>) }));
+      snapAll.docs.forEach((d) => list.push({ id: d.id, ...(d.data() as Omit<NotificationRecord, 'id'>) }));
+    } else {
+      const qMine = query(collection(db, 'notifications'), where('recipientUid', '==', uid), limit(25));
+      const [snapAll, snapMine] = await Promise.all([getDocs(qAll), getDocs(qMine)]);
+      snapAll.docs.forEach((d) => list.push({ id: d.id, ...(d.data() as Omit<NotificationRecord, 'id'>) }));
+      snapMine.docs.forEach((d) => list.push({ id: d.id, ...(d.data() as Omit<NotificationRecord, 'id'>) }));
     }
-    const qMine = query(collection(db, 'notifications'), where('recipientUid', '==', uid), limit(20));
-    const [snapAll, snapMine] = await Promise.all([getDocs(qAll), getDocs(qMine)]);
-    const list: NotificationRecord[] = snapAll.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<NotificationRecord, 'id'>) }));
-    snapMine.docs.forEach((d) => list.push({ id: d.id, ...(d.data() as Omit<NotificationRecord, 'id'>) }));
-    return list;
+    return list.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
   } catch {
     return [];
   }
 }
 
-export async function publishNotification(
-  input: { title: string; message: string; type: NotificationRecord['type']; linkItemId?: string; recipientUid?: string },
-  actor: { uid: string; email: string; role: 'owner' | 'admin' | 'moderator' },
-): Promise<void> {
-  const id = makeSafeId('notif');
+export async function fetchAllNotifications(): Promise<NotificationRecord[]> {
   try {
-    await setDoc(doc(db, 'notifications', id), {
-      recipientUid: input.recipientUid || 'all',
-      title: input.title.trim().slice(0, 100),
-      message: input.message.trim().slice(0, 400),
-      type: input.type,
-      linkItemId: (input.linkItemId || '').slice(0, 128),
-      createdBy: actor.uid,
-      createdAt: serverTimestamp(),
-    });
-    await logAuditAction(actor, 'publish_notification', 'notification', id, `Sent announcement: ${input.title}`);
+    const snap = await getDocs(query(collection(db, 'notifications'), limit(120)));
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<NotificationRecord, 'id'>) }))
+      .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'notifications');
+  }
+}
+
+export async function publishNotification(
+  input: {
+    title: string;
+    message: string;
+    type: NotificationRecord['type'];
+    linkItemId?: string;
+    recipientUid?: string;
+    expiresAtMs?: number;
+  },
+  actor: { uid: string; email: string; role: 'owner' | 'admin' | 'moderator' },
+): Promise<string> {
+  const id = makeSafeId('notif');
+  const payload: Record<string, unknown> = {
+    recipientUid: input.recipientUid || 'all',
+    title: input.title.trim().slice(0, 100),
+    message: input.message.trim().slice(0, 400),
+    type: input.type,
+    linkItemId: (input.linkItemId || '').slice(0, 128),
+    createdBy: actor.uid,
+    createdAt: serverTimestamp(),
+  };
+  if (typeof input.expiresAtMs === 'number' && Number.isFinite(input.expiresAtMs) && input.expiresAtMs > 0) {
+    payload.expiresAtMs = Math.floor(input.expiresAtMs);
+  }
+  try {
+    await setDoc(doc(db, 'notifications', id), payload);
+    await logAuditAction(actor, 'publish_notification', 'notification', id, `Sent notice: ${input.title}`);
+    return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `notifications/${id}`);
+  }
+}
+
+export async function deleteNotification(
+  notifId: string,
+  title: string,
+  actor: { uid: string; email: string; role: 'owner' | 'admin' | 'moderator' },
+): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'notifications', notifId));
+    await logAuditAction(actor, 'delete_notification', 'notification', notifId, `Deleted notice: ${title}`);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `notifications/${notifId}`);
+  }
+}
+
+export async function deleteExpiredNotifications(
+  ids: string[],
+  actor: { uid: string; email: string; role: 'owner' | 'admin' | 'moderator' },
+): Promise<number> {
+  if (ids.length === 0) return 0;
+  try {
+    const batch = writeBatch(db);
+    const slice = ids.slice(0, 45);
+    slice.forEach((id) => batch.delete(doc(db, 'notifications', id)));
+    await batch.commit();
+    await logAuditAction(actor, 'delete_expired_notifications', 'notification', 'batch', `Cleared ${slice.length} expired notice(s)`);
+    return slice.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'notifications');
   }
 }
 
@@ -1297,12 +1349,22 @@ export async function assignStaffRole(
   actor: { uid: string; email: string; role: 'owner' | 'admin' | 'moderator' },
 ): Promise<void> {
   try {
+    const roleRef = doc(db, 'admin_roles', target.uid);
+    const existingRoleSnap = target.role === 'user' ? null : await getDoc(roleRef);
     const batch = writeBatch(db);
     batch.update(doc(db, 'users', target.uid), { role: target.role, updatedAt: serverTimestamp() });
     if (target.role === 'user') {
-      batch.delete(doc(db, 'admin_roles', target.uid));
+      batch.delete(roleRef);
+    } else if (existingRoleSnap && existingRoleSnap.exists()) {
+      batch.update(roleRef, {
+        email: target.email.slice(0, 180),
+        role: target.role,
+        permissions: target.permissions,
+        grantedBy: actor.uid,
+        updatedAt: serverTimestamp(),
+      });
     } else {
-      batch.set(doc(db, 'admin_roles', target.uid), {
+      batch.set(roleRef, {
         uid: target.uid,
         email: target.email.slice(0, 180),
         role: target.role,
