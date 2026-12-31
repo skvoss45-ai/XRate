@@ -548,18 +548,20 @@ export const OwnerPanelPage: React.FC<{ onPublished?: (data: PublishedBannerData
 
   if (!firebaseUser) {
     return (
-      <div className="max-w-md mx-auto my-12 rounded-2xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] p-8 text-center">
+      <div className="max-w-md mx-auto my-12 rounded-3xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] p-8 text-center shadow-lg space-y-4">
         <Shield className="mx-auto h-10 w-10 text-[var(--xr-primary)]" />
-        <h1 className="mt-4 font-display text-xl font-bold">X Rate Owner Panel</h1>
-        <p className="mt-2 text-sm text-[#525B72] dark:text-slate-400">
-          Sign in with an authorized Owner, Administrator, or Moderator account to continue.
+        <h1 className="font-display text-xl font-extrabold">X Rate Owner Panel</h1>
+        <p className="text-sm text-[#525B72] dark:text-slate-400 leading-relaxed">
+          {lang === 'bn'
+            ? 'ডাটাবেস ও গেম ম্যানেজমেন্টের জন্য অনুমোদিত ওনার বা অ্যাডমিন অ্যাকাউন্ট দিয়ে সাইন-ইন করুন।'
+            : 'Sign in with an authorized Owner, Administrator, or Moderator account to manage live data.'}
         </p>
         <button
           type="button"
           onClick={openAuthPrompt}
-          className="mt-5 rounded-xl xr-gradient px-5 py-2.5 text-sm font-semibold text-white"
+          className="xr-btn-press inline-flex items-center justify-center rounded-2xl xr-gradient px-6 py-2.5 text-sm font-bold text-white shadow-md"
         >
-          Sign In
+          {lang === 'bn' ? 'লগইন করুন' : 'Sign In'}
         </button>
       </div>
     );

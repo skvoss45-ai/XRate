@@ -1,11 +1,44 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Award, Bell, Clock, Flame, Heart, Lock, LogOut, Moon, RefreshCw, Save, Shield, Star, Sun, Trophy, User as UserIcon, Volume2, VolumeX } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Award,
+  Bell,
+  Camera,
+  Check,
+  Clock,
+  Copy,
+  Flame,
+  Hash,
+  Heart,
+  ImagePlus,
+  Link2,
+  Loader2,
+  Lock,
+  LogOut,
+  Moon,
+  RefreshCw,
+  Save,
+  Shield,
+  Star,
+  Sun,
+  Trophy,
+  User as UserIcon,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { updateProfile } from 'firebase/auth';
 import { BackButton } from '../components/BackButton';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { SafeImage } from '../components/SafeImage';
 import { useApp } from '../context/AppContext';
 import { fetchUserReviews, updateOwnPrivatePrefs, updateOwnPublicProfile } from '../lib/db';
-import { getFriendlyErrorMessage, isBootstrappedOwnerEmail, signInWithGoogle } from '../lib/firebase';
+import {
+  getFriendlyErrorMessage,
+  isBootstrappedOwnerEmail,
+  PRESET_GAMING_AVATARS,
+  signInWithGoogle,
+  uploadCompressedImage,
+} from '../lib/firebase';
+import { playClick, playSuccess } from '../lib/sounds';
 import { computePlayerBadges, getStreakState } from '../lib/streaks';
 import { formatTimestamp } from '../lib/utils';
 import type { ReviewRecord } from '../types';
@@ -33,9 +66,11 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
     switchGoogleAccount,
   } = useApp();
 
-  const [username, setUsername] = useState(publicProfile?.username ?? '');
   const [displayName, setDisplayName] = useState(publicProfile?.displayName ?? '');
   const [photoUrl, setPhotoUrl] = useState(publicProfile?.photoUrl ?? '');
+  const [showUrlInput, setShowUrlInput] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [copiedId, setCopiedId] = useState(false);
   const [notifNewGames, setNotifNewGames] = useState(privateProfile?.notifNewGames ?? true);
   const [notifFeatured, setNotifFeatured] = useState(privateProfile?.notifFeatured ?? true);
   const [notifAccount, setNotifAccount] = useState(privateProfile?.notifAccount ?? true);
@@ -43,10 +78,12 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
   const [accountBusy, setAccountBusy] = useState<'logout' | 'switch' | null>(null);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [myReviews, setMyReviews] = useState<ReviewRecord[]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setAvatarFailed(false);
   }, [photoUrl]);
+
   const [browserAlertsEnabled, setBrowserAlertsEnabled] = useState<boolean>(() => {
     try {
       return localStorage.getItem(GAME_ALERTS_KEY) === '1' &&
@@ -62,6 +99,10 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
     isBootstrappedOwnerEmail(firebaseUser?.email) &&
     !firebaseUser?.emailVerified &&
     !isOwner;
+
+  const accountLabel = useMemo(() => {
+    return privateProfile?.email || firebaseUser?.email || publicProfile?.username || 'player';
+  }, [privateProfile?.email, firebaseUser?.email, publicProfile?.username]);
 
   const handleToggleBrowserAlerts = async () => {
     if (typeof Notification === 'undefined') {
@@ -111,7 +152,6 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
   const unlockedCount = playerBadges.filter((b) => b.unlocked).length;
 
   useEffect(() => {
-    setUsername(publicProfile?.username ?? '');
     setDisplayName(publicProfile?.displayName ?? '');
     setPhotoUrl(publicProfile?.photoUrl ?? '');
     setNotifNewGames(privateProfile?.notifNewGames ?? true);
@@ -135,18 +175,18 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
             {lang === 'bn'
               ? mode === 'profile'
                 ? 'প্রোফাইল দেখতে লগইন করুন'
-                : 'অ্যাকাউন্ট সিঙ্ক করতে লগইন করুন'
+                : 'অ্যাকাউন্ট সেটিংস দেখতে লগইন করুন'
               : `Sign in to manage your ${mode === 'profile' ? 'profile' : 'settings'}`}
           </h1>
           <p className="mt-2 text-sm text-[#525B72] dark:text-slate-400">
             {lang === 'bn'
-              ? 'ফেভারিট গেম, প্লে হিস্ট্রি ও কমেন্ট সব ডিভাইসে সেভ রাখতে জিমেইল দিয়ে লগইন করুন।'
-              : 'Keep your saved games, play history, reviews, and theme preferences synced across devices.'}
+              ? 'ফেভারিট গেম, প্লে হিস্ট্রি, নাম ও প্রোফাইল ছবি সব ডিভাইসে সেভ রাখতে জিমেইল দিয়ে লগইন করুন।'
+              : 'Sign in with Gmail or Email to keep your profile, photo, favorites, and play history synced.'}
           </p>
           <button
             type="button"
             onClick={openAuthPrompt}
-            className="mt-5 rounded-xl xr-gradient px-5 py-2.5 text-sm font-semibold text-white"
+            className="xr-btn-press mt-5 rounded-xl xr-gradient px-6 py-2.5 text-sm font-bold text-white shadow-md"
           >
             {lang === 'bn' ? 'জিমেইল দিয়ে লগইন করুন' : 'Sign In with Google'}
           </button>
@@ -199,13 +239,123 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
     );
   }
 
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleCopyAccount = async () => {
+    try {
+      await navigator.clipboard.writeText(accountLabel);
+      setCopiedId(true);
+      playClick();
+      showToast(
+        lang === 'bn' ? `কপি হয়েছে: ${accountLabel}` : `Copied: ${accountLabel}`,
+        'success',
+      );
+      window.setTimeout(() => setCopiedId(false), 2000);
+    } catch {
+      showToast(accountLabel, 'info');
+    }
+  };
+
+  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingPhoto(true);
+    try {
+      const uploadedUrl = await uploadCompressedImage(file, 'avatars', {
+        maxWidth: 256,
+        maxBytes: 24_000,
+      });
+      setPhotoUrl(uploadedUrl);
+      setAvatarFailed(false);
+      const cleanName = displayName.trim() || publicProfile?.displayName || 'Player';
+      const safeUsername = (publicProfile?.username || accountLabel.split('@')[0] || 'player').slice(0, 48);
+      await updateOwnPublicProfile(firebaseUser.uid, {
+        username: safeUsername,
+        displayName: cleanName,
+        photoUrl: uploadedUrl,
+      });
+      if (uploadedUrl.startsWith('https://') || uploadedUrl.startsWith('http://')) {
+        await updateProfile(firebaseUser, { displayName: cleanName, photoURL: uploadedUrl }).catch(() => {});
+      }
+      await refreshProfile();
+      playSuccess();
+      showToast(
+        lang === 'bn' ? 'প্রোফাইল ছবি সফলভাবে সেভ হয়েছে!' : 'Profile picture updated!',
+        'success',
+      );
+    } catch (error) {
+      showToast(
+        getFriendlyErrorMessage(
+          error,
+          lang === 'bn' ? 'ছবি আপলোড করা যায়নি। ছোট ছবি চেষ্টা করো।' : 'Could not upload photo.',
+        ),
+        'error',
+      );
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handleSelectPresetAvatar = async (url: string) => {
+    playClick();
+    setPhotoUrl(url);
+    setAvatarFailed(false);
     setSaving(true);
     try {
-      await updateOwnPublicProfile(firebaseUser.uid, { username, displayName, photoUrl });
+      const cleanName = displayName.trim() || publicProfile?.displayName || 'Player';
+      const safeUsername = (publicProfile?.username || accountLabel.split('@')[0] || 'player').slice(0, 48);
+      await updateOwnPublicProfile(firebaseUser.uid, {
+        username: safeUsername,
+        displayName: cleanName,
+        photoUrl: url,
+      });
       await refreshProfile();
-      showToast('Profile saved.', 'success');
+      playSuccess();
+      showToast(
+        lang === 'bn' ? 'নতুন অ্যাভাটার সেভ হয়েছে!' : 'Avatar updated!',
+        'success',
+      );
+    } catch (error) {
+      showToast(
+        getFriendlyErrorMessage(
+          error,
+          lang === 'bn' ? 'অ্যাভাটার সেভ করা যায়নি।' : 'Could not save avatar.',
+        ),
+        'error',
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = displayName.trim();
+    if (cleanName.length < 2) {
+      showToast(
+        lang === 'bn' ? 'সঠিক নাম লেখো (কমপক্ষে ২ অক্ষর)।' : 'Display name must be at least 2 characters.',
+        'error',
+      );
+      return;
+    }
+    setSaving(true);
+    try {
+      const safeUsername = (publicProfile?.username || accountLabel.split('@')[0] || 'player').slice(0, 48);
+      await updateOwnPublicProfile(firebaseUser.uid, {
+        username: safeUsername,
+        displayName: cleanName,
+        photoUrl,
+      });
+      const authPatch: { displayName: string; photoURL?: string } = { displayName: cleanName };
+      if (photoUrl.startsWith('https://') || photoUrl.startsWith('http://')) {
+        authPatch.photoURL = photoUrl;
+      }
+      await updateProfile(firebaseUser, authPatch).catch(() => {});
+      await refreshProfile();
+      playSuccess();
+      showToast(
+        lang === 'bn' ? 'তোমার নাম ও ছবি সেভ হয়েছে!' : 'Profile name & photo saved!',
+        'success',
+      );
     } catch (error) {
       showToast(getFriendlyErrorMessage(error, 'Could not update profile.'), 'error');
     } finally {
@@ -223,7 +373,7 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
         themePref: theme,
       });
       await refreshProfile();
-      showToast('Preferences saved.', 'success');
+      showToast(lang === 'bn' ? 'সেটিংস সেভ হয়েছে।' : 'Preferences saved.', 'success');
     } catch (error) {
       showToast(getFriendlyErrorMessage(error, 'Could not update preferences.'), 'error');
     } finally {
@@ -249,14 +399,10 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
     }
   };
 
-  const handleSwitchGmail = async () => {
+  const handleSwitchAccount = async () => {
     setAccountBusy('switch');
     try {
       await switchGoogleAccount();
-      showToast(
-        lang === 'bn' ? 'নতুন জিমেইল অ্যাকাউন্টে লগইন সম্পন্ন হয়েছে!' : 'Switched Gmail account successfully!',
-        'success',
-      );
     } catch (error) {
       showToast(
         getFriendlyErrorMessage(
@@ -276,10 +422,13 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
         <div className="space-y-2">
           <BackButton />
           <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#101323] dark:text-white">
-            {mode === 'profile' ? 'My Profile' : 'Account Settings'}
+            {mode === 'profile'
+              ? lang === 'bn' ? 'আমার প্রোফাইল' : 'My Profile'
+              : lang === 'bn' ? 'অ্যাকাউন্ট সেটিংস' : 'Account Settings'}
           </h1>
           <p className="mt-1 text-sm text-[#525B72] dark:text-slate-400">
-            Joined {formatTimestamp(publicProfile?.joinedAt)} · Role: {publicProfile?.role || 'user'}
+            {lang === 'bn' ? 'যোগ দিয়েছো' : 'Joined'} {formatTimestamp(publicProfile?.joinedAt)} ·{' '}
+            {lang === 'bn' ? 'রোল' : 'Role'}: {publicProfile?.role || 'user'}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -288,7 +437,9 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
             onClick={() => navigate({ page: mode === 'profile' ? 'settings' : 'profile' })}
             className="rounded-xl border border-[#E5E8F0] dark:border-[#232A40] bg-white dark:bg-[#121726] px-3.5 py-2 text-xs font-semibold hover:bg-[#F8FAFC] dark:hover:bg-[#1B2238]"
           >
-            {mode === 'profile' ? 'Open Settings' : 'View Profile'}
+            {mode === 'profile'
+              ? lang === 'bn' ? 'সেটিংস খোলো' : 'Open Settings'
+              : lang === 'bn' ? 'প্রোফাইল দেখো' : 'View Profile'}
           </button>
           {isOwner && (
             <button
@@ -319,7 +470,7 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
         </div>
       )}
 
-      {/* Prominent Owner-Only Panel Card at TOP of Settings (100% hidden from regular users & guests) */}
+      {/* Owner-Only Panel Card */}
       {isOwner && mode === 'settings' && (
         <div className="xr-anim-fade-up rounded-2xl bg-gradient-to-r from-[#2E1065] via-[#3B0764] to-[#1E3A8A] border border-purple-400/40 p-5 text-white shadow-lg space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-4">
@@ -333,8 +484,8 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
                 </h2>
                 <p className="text-xs text-purple-100/90 mt-0.5 leading-relaxed">
                   {lang === 'bn'
-                    ? 'শুধু আপনার ভেরিফায়েড ওনার ইমেইলেই এই অপশনগুলো দেখা যায় — সাধারণ ইউজাররা এগুলো দেখতে পারে না।'
-                    : 'Visible strictly to your verified Owner email — hidden from all regular users.'}
+                    ? 'শুধু ওনার অ্যাকাউন্টেই এই অপশনগুলো দেখা যায় — সাধারণ ইউজাররা এগুলো দেখতে পারে না।'
+                    : 'Visible strictly to the Owner account — hidden from all regular users.'}
                 </p>
               </div>
             </div>
@@ -344,39 +495,6 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
               className="xr-btn-press rounded-xl bg-white text-[#2E1065] px-4 py-2.5 text-xs sm:text-sm font-extrabold shadow-md hover:bg-purple-50 transition shrink-0"
             >
               {lang === 'bn' ? 'Owner Panel খুলুন →' : 'Open Owner Panel →'}
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-white/15">
-            <button
-              type="button"
-              onClick={() => navigate({ page: 'owner', section: 'users' })}
-              className="xr-btn-press rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 px-3.5 py-2.5 text-left transition flex items-center gap-2.5"
-            >
-              <Shield className="h-4 w-4 text-amber-300 shrink-0" />
-              <div className="min-w-0">
-                <p className="text-xs font-extrabold truncate">
-                  {lang === 'bn' ? 'এডমিন দিন / কেড়ে নিন ও ইউজার ব্লক' : 'Manage Admins & Block Users'}
-                </p>
-                <p className="text-[10px] text-purple-100/80 truncate">
-                  {lang === 'bn' ? 'এডমিন রোল ও ব্লক/আনব্লক কন্ট্রোল' : 'Grant or revoke admin & suspend users'}
-                </p>
-              </div>
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate({ page: 'owner', section: 'notifications' })}
-              className="xr-btn-press rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 px-3.5 py-2.5 text-left transition flex items-center gap-2.5"
-            >
-              <Bell className="h-4 w-4 text-sky-300 shrink-0" />
-              <div className="min-w-0">
-                <p className="text-xs font-extrabold truncate">
-                  {lang === 'bn' ? 'নোটিশ ও অটো-টাইমার' : 'Notices & Auto-Expiry'}
-                </p>
-                <p className="text-[10px] text-purple-100/80 truncate">
-                  {lang === 'bn' ? 'নোটিশ দিন, সময় সেট করুন বা ডিলিট করুন' : 'Send, schedule expiry, or delete notices'}
-                </p>
-              </div>
             </button>
           </div>
         </div>
@@ -405,76 +523,177 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
         </div>
       )}
 
-      {/* Edit Profile Card */}
+      {/* Edit Name & Profile Picture Card */}
       <form
         onSubmit={(e) => void handleSaveProfile(e)}
-        className="rounded-2xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] p-6 space-y-4"
+        className="rounded-3xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] p-5 sm:p-6 space-y-5 shadow-xs"
       >
-        <div className="flex items-center gap-4">
-          {photoUrl && !avatarFailed ? (
-            <img
-              src={photoUrl}
-              alt={displayName}
-              referrerPolicy="no-referrer"
-              onError={() => setAvatarFailed(true)}
-              className="h-16 w-16 rounded-2xl object-cover border border-[#E5E8F0] dark:border-[#232A40]"
+        <div className="flex flex-wrap items-center gap-4">
+          {/* Interactive Avatar Preview with 1-Tap Upload Button */}
+          <div className="relative shrink-0">
+            {photoUrl && !avatarFailed ? (
+              <img
+                src={photoUrl}
+                alt={displayName || 'Player'}
+                referrerPolicy="no-referrer"
+                onError={() => setAvatarFailed(true)}
+                className="h-20 w-20 rounded-2xl object-cover border-2 border-[var(--xr-primary)]/40 shadow-md"
+              />
+            ) : (
+              <div className="h-20 w-20 rounded-2xl xr-gradient text-white text-3xl font-display font-extrabold flex items-center justify-center shadow-md">
+                {(displayName || 'P').charAt(0).toUpperCase()}
+              </div>
+            )}
+            <button
+              type="button"
+              disabled={uploadingPhoto}
+              onClick={() => fileInputRef.current?.click()}
+              aria-label={lang === 'bn' ? 'ছবি আপলোড করো' : 'Upload profile picture'}
+              className="xr-btn-press absolute -bottom-2 -right-2 h-8 w-8 rounded-full xr-gradient text-white shadow-lg border-2 border-white dark:border-[#121726] flex items-center justify-center disabled:opacity-60"
+            >
+              {uploadingPhoto ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={(e) => void handleAvatarFileChange(e)}
+              className="hidden"
             />
-          ) : (
-            <div className="h-16 w-16 rounded-2xl xr-gradient text-white text-2xl font-display font-bold flex items-center justify-center">
-              {(displayName || 'P').charAt(0).toUpperCase()}
+          </div>
+
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <h2 className="font-display text-lg sm:text-xl font-extrabold text-[#101323] dark:text-white truncate">
+              {publicProfile?.displayName || 'Player'}
+            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 rounded-full bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800/60 px-2.5 py-0.5 text-xs font-bold text-[#5B21B6] dark:text-purple-200 truncate max-w-[240px]">
+                <Hash className="h-3 w-3 shrink-0" />
+                {accountLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleCopyAccount()}
+                className="inline-flex items-center gap-1 rounded-full border border-[#E5E8F0] dark:border-[#2A3350] bg-[#F8FAFC] dark:bg-[#182035] px-2.5 py-0.5 text-[11px] font-bold text-[#475569] dark:text-slate-200 hover:border-[var(--xr-primary)] transition"
+              >
+                {copiedId ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+                <span>{copiedId ? (lang === 'bn' ? 'কপি!' : 'Copied') : lang === 'bn' ? 'কপি' : 'Copy'}</span>
+              </button>
             </div>
-          )}
-          <div className="min-w-0">
-            <h2 className="font-display text-lg font-bold truncate">{publicProfile?.displayName || 'Player'}</h2>
-            <p className="text-xs text-[#64748B] truncate">{privateProfile?.email || firebaseUser.email}</p>
+            <p className="text-xs text-[#64748B]">
+              {lang === 'bn'
+                ? 'তোমার নাম ও প্রোফাইল ছবি যেকোনো সময় বদলাতে পারবে।'
+                : 'Change your display name and profile picture anytime.'}
+            </p>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-          <div>
-            <label className="text-xs font-semibold text-[#525B72] dark:text-slate-300">Username</label>
-            <input
-              type="text"
-              value={username}
-              maxLength={48}
-              onChange={(e) => setUsername(e.target.value)}
-              className="mt-1 w-full h-10 rounded-xl bg-[#F4F6FA] dark:bg-[#182035] border border-[#E5E8F0] dark:border-[#232A40] px-3 text-sm outline-none focus:border-[var(--xr-primary)]"
-            />
+        {/* Upload Button + Preset Gaming Avatars */}
+        <div className="space-y-3 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold text-[#334155] dark:text-slate-200">
+              {lang === 'bn' ? 'প্রোফাইল ছবি পরিবর্তন করো' : 'Change Profile Picture'}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={uploadingPhoto}
+                onClick={() => fileInputRef.current?.click()}
+                className="xr-btn-press inline-flex items-center gap-1.5 rounded-xl bg-[#F4F6FA] dark:bg-[#1A2136] border border-[#E5E8F0] dark:border-[#2A3350] hover:border-[var(--xr-primary)] px-3 py-1.5 text-xs font-bold text-[#101323] dark:text-white disabled:opacity-50 transition"
+              >
+                {uploadingPhoto ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImagePlus className="h-3.5 w-3.5 text-[var(--xr-primary)]" />}
+                <span>{uploadingPhoto ? (lang === 'bn' ? 'আপলোড হচ্ছে...' : 'Uploading...') : lang === 'bn' ? 'গ্যালারি থেকে ছবি দাও' : 'Upload Photo'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowUrlInput((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-xl border border-[#E5E8F0] dark:border-[#2A3350] px-2.5 py-1.5 text-[11px] font-semibold text-[#64748B] hover:text-[#101323] dark:hover:text-white transition"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                <span>{lang === 'bn' ? 'লিংক' : 'URL'}</span>
+              </button>
+            </div>
           </div>
-          <div>
-            <label className="text-xs font-semibold text-[#525B72] dark:text-slate-300">Display Name</label>
+
+          {/* 4 Preset Gaming Avatars */}
+          <div className="grid grid-cols-4 gap-2.5 sm:gap-3">
+            {PRESET_GAMING_AVATARS.map((av) => {
+              const selected = photoUrl === av.url;
+              return (
+                <button
+                  key={av.id}
+                  type="button"
+                  disabled={saving || uploadingPhoto}
+                  onClick={() => void handleSelectPresetAvatar(av.url)}
+                  className={`group relative rounded-2xl p-1 border-2 transition ${
+                    selected
+                      ? 'border-[var(--xr-primary)] bg-purple-50 dark:bg-purple-950/35 shadow-sm'
+                      : 'border-transparent bg-[#F4F6FA] dark:bg-[#182035] hover:border-purple-300 dark:hover:border-purple-700'
+                  }`}
+                >
+                  <img
+                    src={av.url}
+                    alt={lang === 'bn' ? av.labelBn : av.labelEn}
+                    className="w-full aspect-square rounded-xl object-cover"
+                  />
+                  <span className="mt-1 block text-[10px] font-bold text-[#334155] dark:text-slate-200 truncate">
+                    {lang === 'bn' ? av.labelBn : av.labelEn}
+                  </span>
+                  {selected && (
+                    <span className="absolute top-2 right-2 h-5 w-5 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow">
+                      <Check className="h-3 w-3" />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Display Name & Optional Photo URL */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+          <div className={showUrlInput ? '' : 'sm:col-span-2'}>
+            <label className="text-xs font-bold text-[#525B72] dark:text-slate-300">
+              {lang === 'bn' ? 'তোমার নাম (Display Name)' : 'Display Name'}
+            </label>
             <input
               type="text"
+              required
               value={displayName}
               maxLength={80}
               onChange={(e) => setDisplayName(e.target.value)}
-              className="mt-1 w-full h-10 rounded-xl bg-[#F4F6FA] dark:bg-[#182035] border border-[#E5E8F0] dark:border-[#232A40] px-3 text-sm outline-none focus:border-[var(--xr-primary)]"
+              placeholder={lang === 'bn' ? 'যেমন: Sahed Gamer' : 'e.g. Sahed Gamer'}
+              className="mt-1 w-full h-11 rounded-xl bg-[#F4F6FA] dark:bg-[#182035] border border-[#E5E8F0] dark:border-[#232A40] px-3.5 text-sm font-semibold outline-none focus:border-[var(--xr-primary)] transition"
             />
           </div>
-          <div className="sm:col-span-2">
-            <label className="text-xs font-semibold text-[#525B72] dark:text-slate-300">Profile Photo URL</label>
-            <input
-              type="url"
-              value={photoUrl}
-              onChange={(e) => setPhotoUrl(e.target.value)}
-              placeholder="https://..."
-              className="mt-1 w-full h-10 rounded-xl bg-[#F4F6FA] dark:bg-[#182035] border border-[#E5E8F0] dark:border-[#232A40] px-3 text-sm outline-none focus:border-[var(--xr-primary)]"
-            />
-          </div>
+          {showUrlInput && (
+            <div>
+              <label className="text-xs font-bold text-[#525B72] dark:text-slate-300">
+                {lang === 'bn' ? 'ছবির লিংক (URL)' : 'Image URL'}
+              </label>
+              <input
+                type="url"
+                value={photoUrl.startsWith('data:') ? '' : photoUrl}
+                onChange={(e) => setPhotoUrl(e.target.value)}
+                placeholder="https://..."
+                className="mt-1 w-full h-11 rounded-xl bg-[#F4F6FA] dark:bg-[#182035] border border-[#E5E8F0] dark:border-[#232A40] px-3.5 text-sm outline-none focus:border-[var(--xr-primary)] transition"
+              />
+            </div>
+          )}
         </div>
 
         <button
           type="submit"
-          disabled={saving}
-          className="inline-flex items-center gap-2 rounded-xl xr-gradient px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-50"
+          disabled={saving || uploadingPhoto}
+          className="xr-btn-press inline-flex items-center gap-2 rounded-xl xr-gradient px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-md disabled:opacity-50"
         >
-          <Save className="h-3.5 w-3.5" /> Save Profile
+          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+          <span>{lang === 'bn' ? 'প্রোফাইল সেভ করো' : 'Save Profile'}</span>
         </button>
       </form>
 
       {/* Sound & Theme Preferences */}
       <div className="rounded-2xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] p-6 space-y-5">
-        {/* Highlighted Sound Control */}
         <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#F0F2F7] dark:border-[#1E253B]">
           <div className="flex items-start gap-3 min-w-0">
             <span
@@ -534,7 +753,8 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
 
         <div className="space-y-3">
           <h2 className="font-display text-base font-bold flex items-center gap-2">
-            <Bell className="h-4 w-4 text-[var(--xr-primary)]" /> Notification Preferences
+            <Bell className="h-4 w-4 text-[var(--xr-primary)]" />{' '}
+            {lang === 'bn' ? 'নোটিফিকেশন সেটিংস' : 'Notification Preferences'}
           </h2>
           {[
             { label: lang === 'bn' ? 'নতুন গেম রিলিজ অ্যালার্ট' : 'New game releases', checked: notifNewGames, set: setNotifNewGames },
@@ -583,13 +803,15 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
             onClick={() => void handleSavePrefs()}
             className="rounded-xl border border-[#E5E8F0] dark:border-[#232A40] bg-[#F4F6FA] dark:bg-[#1A2136] px-4 py-2 text-xs font-semibold hover:bg-[#E2E8F0] dark:hover:bg-[#232C47]"
           >
-            Save Preferences
+            {lang === 'bn' ? 'সেটিংস সেভ করো' : 'Save Preferences'}
           </button>
         </div>
 
         <div className="pt-4 border-t border-[#F0F2F7] dark:border-[#1E253B] flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-[#64748B]">
-            Password &amp; email verification are securely managed through your connected account.
+            {lang === 'bn'
+              ? 'পাসওয়ার্ড ও ইমেইল নিরাপত্তা তোমার কানেক্টেড অ্যাকাউন্টে সুরক্ষিত থাকে।'
+              : 'Password & email verification are securely managed through your connected account.'}
           </p>
           <PWAInstallButton compact />
         </div>
@@ -609,7 +831,7 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
               />
             ) : (
               <div className="h-11 w-11 rounded-xl xr-gradient text-white text-base font-display font-bold flex items-center justify-center shrink-0">
-                {(displayName || firebaseUser.email || 'P').charAt(0).toUpperCase()}
+                {(displayName || accountLabel || 'P').charAt(0).toUpperCase()}
               </div>
             )}
             <div className="min-w-0">
@@ -617,7 +839,7 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
                 {lang === 'bn' ? 'জিমেইল অ্যাকাউন্ট' : 'Gmail Account'}
               </h2>
               <p className="text-xs text-[#64748B] truncate">
-                {privateProfile?.email || firebaseUser.email}
+                {accountLabel}
               </p>
             </div>
           </div>
@@ -625,7 +847,7 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
             <button
               type="button"
               disabled={accountBusy !== null}
-              onClick={() => void handleSwitchGmail()}
+              onClick={() => void handleSwitchAccount()}
               className="xr-btn-press inline-flex items-center gap-2 rounded-xl border border-[#DDD6FE] dark:border-[#4C1D95] bg-purple-50 dark:bg-purple-950/35 px-4 py-2 text-xs font-bold text-[#5B21B6] dark:text-purple-200 hover:bg-purple-100 dark:hover:bg-purple-900/40 disabled:opacity-50 transition"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${accountBusy === 'switch' ? 'animate-spin' : ''}`} />
@@ -644,19 +866,11 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
             </button>
           </div>
         </div>
-        <p className="text-xs text-[#64748B]">
-          {lang === 'bn'
-            ? 'বর্তমান জিমেইল আইডি থেকে লগ আউট করতে বা অন্য একটি জিমেইল আইডি দিয়ে লগইন করতে উপরের বাটন ব্যবহার করুন।'
-            : 'Use these options anytime to sign out of your current Gmail account or sign in with a different one.'}
-        </p>
       </div>
-
-      {/* Owner panel card is now prominently displayed near the top of Settings */}
 
       {/* Activity Summary on Profile View */}
       {mode === 'profile' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* Daily Play Streak & Player Badges */}
           <div className="md:col-span-2 rounded-2xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -717,7 +931,7 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
 
           <div className="rounded-2xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] p-5">
             <h3 className="font-display text-sm font-bold flex items-center gap-2">
-              <Heart className="h-4 w-4 text-rose-500" /> Favorite Games ({favorites.length})
+              <Heart className="h-4 w-4 text-rose-500" /> {lang === 'bn' ? 'ফেভারিট গেম' : 'Favorite Games'} ({favorites.length})
             </h3>
             <div className="mt-3 space-y-2">
               {favorites.slice(0, 5).map((f) => (
@@ -734,13 +948,13 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
                   </div>
                 </button>
               ))}
-              {favorites.length === 0 && <p className="text-xs text-[#64748B] py-3">No saved favorites yet.</p>}
+              {favorites.length === 0 && <p className="text-xs text-[#64748B] py-3">{lang === 'bn' ? 'এখনো কোনো ফেভারিট গেম নেই।' : 'No saved favorites yet.'}</p>}
             </div>
           </div>
 
           <div className="rounded-2xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] p-5">
             <h3 className="font-display text-sm font-bold flex items-center gap-2">
-              <Clock className="h-4 w-4 text-[#2563EB]" /> Recently Played ({playHistory.length})
+              <Clock className="h-4 w-4 text-[#2563EB]" /> {lang === 'bn' ? 'সাম্প্রতিক খেলা' : 'Recently Played'} ({playHistory.length})
             </h3>
             <div className="mt-3 space-y-2">
               {playHistory.slice(0, 5).map((h) => (
@@ -757,13 +971,13 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
                   </div>
                 </button>
               ))}
-              {playHistory.length === 0 && <p className="text-xs text-[#64748B] py-3">No games launched yet.</p>}
+              {playHistory.length === 0 && <p className="text-xs text-[#64748B] py-3">{lang === 'bn' ? 'এখনো কোনো গেম খেলা হয়নি।' : 'No games launched yet.'}</p>}
             </div>
           </div>
 
           <div className="md:col-span-2 rounded-2xl bg-white dark:bg-[#121726] border border-[#E5E8F0] dark:border-[#232A40] p-5">
             <h3 className="font-display text-sm font-bold flex items-center gap-2">
-              <Star className="h-4 w-4 text-amber-500" /> Submitted Reviews ({myReviews.length})
+              <Star className="h-4 w-4 text-amber-500" /> {lang === 'bn' ? 'তোমার রিভিউ' : 'Submitted Reviews'} ({myReviews.length})
             </h3>
             <div className="mt-3 divide-y divide-[#F0F2F7] dark:divide-[#1E253B]">
               {myReviews.map((r) => (
@@ -781,7 +995,7 @@ export const ProfilePage: React.FC<{ mode: 'profile' | 'settings' }> = ({ mode }
                   <p className="mt-1 text-sm text-[#4B5565] dark:text-slate-300">{r.comment}</p>
                 </div>
               ))}
-              {myReviews.length === 0 && <p className="text-xs text-[#64748B] py-3">You haven&rsquo;t submitted any reviews yet.</p>}
+              {myReviews.length === 0 && <p className="text-xs text-[#64748B] py-3">{lang === 'bn' ? 'এখনো কোনো রিভিউ দাওনি।' : 'You haven’t submitted any reviews yet.'}</p>}
             </div>
           </div>
         </div>

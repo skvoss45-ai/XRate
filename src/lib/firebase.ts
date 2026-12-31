@@ -54,6 +54,13 @@ export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
+export const PRESET_GAMING_AVATARS = [
+  { id: 'cyber-hero', url: '/avatars/cyber-hero.jpg', labelBn: 'সাইবার হিরো', labelEn: 'Cyber Hero' },
+  { id: 'neon-cat', url: '/avatars/neon-cat.jpg', labelBn: 'নিয়ন ক্যাট', labelEn: 'Neon Cat' },
+  { id: 'star-pilot', url: '/avatars/star-pilot.jpg', labelBn: 'স্টার পাইলট', labelEn: 'Star Pilot' },
+  { id: 'emerald-ninja', url: '/avatars/emerald-ninja.jpg', labelBn: 'এমেরাল্ড নিনজা', labelEn: 'Emerald Ninja' },
+] as const;
+
 export async function uploadCompressedImage(
   file: File,
   folder = 'catalog',
@@ -139,10 +146,17 @@ export function isBootstrappedOwnerEmail(email: string | null | undefined): bool
 }
 
 const pendingDisplayNames = new Map<string, string>();
+const pendingPhotoUrls = new Map<string, string>();
 
 export function consumePendingDisplayName(uid: string): string | null {
   const val = pendingDisplayNames.get(uid) ?? null;
   if (val !== null) pendingDisplayNames.delete(uid);
+  return val;
+}
+
+export function consumePendingPhotoUrl(uid: string): string | null {
+  const val = pendingPhotoUrls.get(uid) ?? null;
+  if (val !== null) pendingPhotoUrls.delete(uid);
   return val;
 }
 
@@ -176,24 +190,24 @@ export function getFriendlyAuthErrorMessage(error: unknown, lang: 'bn' | 'en' = 
 
   if (hay.includes('operation-not-allowed')) {
     return lang === 'bn'
-      ? 'Firebase Console-এ Email/Password লগইন চালু নেই। ওনার হিসেবে Firebase Console → Authentication → Sign-in method → Email/Password চালু করুন, অথবা উপরের Google বাটন ব্যবহার করুন।'
-      : 'Email/Password sign-in is disabled in Firebase Console. Enable it under Authentication → Sign-in method → Email/Password, or use Continue with Google.';
+      ? 'সঠিক Firebase প্রজেক্টে (ai-studio-applet-webapp-61232) Email/Password চালু নেই। Firebase Console → Authentication → Sign-in method → Email/Password চালু করে Save করুন, অথবা উপরের Google বাটন ব্যবহার করুন।'
+      : 'Email/Password sign-in is disabled in Firebase project ai-studio-applet-webapp-61232. Enable it under Authentication → Sign-in method, or use Continue with Google.';
   }
   if (hay.includes('popup-blocked')) {
     return lang === 'bn'
-      ? 'মোবাইল বা ব্রাউজার Google লগইন পপআপ ব্লক করেছে! সাইটের লিংক কপি করে Chrome / Safari ব্রাউজারে খুলুন, অথবা নিচে নাম ও ইমেইল দিয়ে অ্যাকাউন্ট খুলুন।'
+      ? 'মোবাইল বা ব্রাউজার Google লগইন পপআপ ব্লক করেছে! লিংক কপি করে Chrome / Safari ব্রাউজারে খুলুন, অথবা নিচে নাম ও ইমেইল দিয়ে অ্যাকাউন্ট খুলুন।'
       : 'Your browser blocked the Google sign-in popup. Copy the link and open it in Chrome/Safari, or sign up with Name & Email below.';
   }
   if (hay.includes('operation-not-supported-in-this-environment')) {
     return lang === 'bn'
-      ? 'এই ইন-অ্যাপ ব্রাউজারে Google পপআপ সাপোর্ট করে না। দয়া করে Chrome বা Safari ব্রাউজারে ওয়েবসাইটটি খুলুন, অথবা নিচে ইমেইল দিয়ে অ্যাকাউন্ট খুলুন।'
+      ? 'এই ইন-অ্যাপ ব্রাউজারে Google পপআপ সাপোর্ট করে না। Chrome বা Safari ব্রাউজারে ওয়েবসাইটটি খুলুন, অথবা নিচে ইমেইল দিয়ে লগইন করুন।'
       : 'Google popup sign-in is not supported in this in-app browser. Open this site in Chrome/Safari, or use Email Sign-Up below.';
   }
   if (hay.includes('unauthorized-domain')) {
     const host = typeof window !== 'undefined' && window.location.hostname ? window.location.hostname : '';
     return lang === 'bn'
-      ? `এই ডোমেইনটি${host ? ` (${host})` : ''} এখনো Firebase Authorized Domains-এ যোগ করা হয়নি। Firebase Console → Authentication → Settings → Authorized domains-এ "${host || 'এই ডোমেইনটি'}" যোগ করুন — সাথে সাথেই ঠিক হয়ে যাবে!`
-      : `This domain${host ? ` (${host})` : ''} is not authorized for Firebase sign-in yet. Add "${host || 'this domain'}" in Firebase Console → Authentication → Settings → Authorized domains.`;
+      ? `এই ডোমেইনটি${host ? ` (${host})` : ''} Firebase প্রজেক্ট ai-studio-applet-webapp-61232 এর Authorized domains-এ যোগ করা হয়নি। Authentication → Settings → Authorized domains-এ "${host || 'এই ডোমেইনটি'}" যোগ করুন!`
+      : `This domain${host ? ` (${host})` : ''} is not authorized in project ai-studio-applet-webapp-61232 yet. Add "${host || 'this domain'}" under Authentication → Settings → Authorized domains.`;
   }
   if (hay.includes('popup-closed-by-user')) {
     return lang === 'bn'
@@ -212,18 +226,18 @@ export function getFriendlyAuthErrorMessage(error: unknown, lang: 'bn' | 'en' = 
   }
   if (hay.includes('invalid-credential') || hay.includes('wrong-password') || hay.includes('user-not-found')) {
     return lang === 'bn'
-      ? 'ইমেইল বা পাসওয়ার্ড সঠিক নয়।'
-      : 'Incorrect email or password.';
+      ? 'ইমেইল বা পাসওয়ার্ড সঠিক নয়। নতুন হলে নিচের "নতুন সাইনআপ" ট্যাবে গিয়ে অ্যাকাউন্ট খুলুন।'
+      : 'Incorrect email or password. If you are new, switch to Sign Up below.';
   }
   if (hay.includes('invalid-email')) {
     return lang === 'bn'
       ? 'সঠিক ইমেইল ঠিকানা লিখুন (যেমন: name@gmail.com)।'
-      : 'Please enter a valid email address (e.g. name@gmail.com).';
+      : 'Please enter a valid email address.';
   }
   if (hay.includes('email-already-in-use')) {
     return lang === 'bn'
       ? 'এই ইমেইলে আগেই অ্যাকাউন্ট খোলা আছে — লগইন অপশন ব্যবহার করুন।'
-      : 'An account already exists with this email. Please sign in instead.';
+      : 'An account with this email already exists. Please sign in instead.';
   }
   if (hay.includes('weak-password')) {
     return lang === 'bn'
@@ -260,13 +274,24 @@ export async function signUpWithEmail(
   email: string,
   password: string,
   displayName?: string,
+  photoUrl?: string,
 ): Promise<User> {
   const cleanName = (displayName || '').trim().slice(0, 48);
+  const cleanPhoto = (photoUrl || '').trim();
   const result = await createUserWithEmailAndPassword(auth, email.trim(), password);
   if (cleanName) {
-    // Store immediately so onAuthStateChanged -> syncUserProfile picks up the real chosen name
     pendingDisplayNames.set(result.user.uid, cleanName);
-    await updateProfile(result.user, { displayName: cleanName }).catch(() => {});
+  }
+  if (cleanPhoto) {
+    pendingPhotoUrls.set(result.user.uid, cleanPhoto);
+  }
+  const authProfilePatch: { displayName?: string; photoURL?: string } = {};
+  if (cleanName) authProfilePatch.displayName = cleanName;
+  if (cleanPhoto.startsWith('https://') || cleanPhoto.startsWith('http://')) {
+    authProfilePatch.photoURL = cleanPhoto;
+  }
+  if (Object.keys(authProfilePatch).length > 0) {
+    await updateProfile(result.user, authProfilePatch).catch(() => {});
   }
   return result.user;
 }

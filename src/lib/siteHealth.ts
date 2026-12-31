@@ -229,25 +229,25 @@ export function scanSiteHealth(params: {
     if (lower.includes('operation-not-allowed')) {
       issues.push({
         severity: 'error',
-        titleBn: 'Firebase Console-এ Email/Password লগইন চালু নেই।',
-        titleEn: 'Email/Password sign-in provider is disabled in Firebase Console.',
-        fixBn: 'Firebase Console → Authentication → Sign-in method → Email/Password → Enable করে Save করুন।',
-        fixEn: 'Enable Email/Password under Firebase Console → Authentication → Sign-in method.',
+        titleBn: 'সঠিক Firebase প্রজেক্টে (ai-studio-applet-webapp-61232) Email/Password চালু নেই।',
+        titleEn: 'Email/Password sign-in is disabled in Firebase project ai-studio-applet-webapp-61232.',
+        fixBn: 'ai-studio-applet-webapp-61232 → Authentication → Sign-in method → Email/Password → Enable করে Save করুন।',
+        fixEn: 'Enable Email/Password under project ai-studio-applet-webapp-61232 → Authentication → Sign-in method.',
       });
     } else if (lower.includes('unauthorized-domain')) {
       issues.push({
         severity: 'error',
-        titleBn: 'এই সাইটের ডোমেইন Firebase Authorized Domains-এ যোগ করা হয়নি।',
-        titleEn: 'Current domain is missing from Firebase Authorized Domains.',
-        fixBn: 'Firebase Console → Authentication → Settings → Authorized domains-এ ডোমেইনটি যোগ করুন।',
-        fixEn: 'Add this hostname under Firebase Console → Authentication → Settings → Authorized domains.',
+        titleBn: 'এই সাইটের ডোমেইন ai-studio-applet-webapp-61232 এর Authorized domains-এ যোগ করা হয়নি।',
+        titleEn: 'Current domain is missing from Authorized domains in ai-studio-applet-webapp-61232.',
+        fixBn: 'Authentication → Settings → Authorized domains-এ ডোমেইনটি যোগ করুন।',
+        fixEn: 'Add this hostname under Authentication → Settings → Authorized domains.',
       });
     } else if (lower.includes('popup-blocked') || lower.includes('operation-not-supported-in-this-environment')) {
       issues.push({
         severity: 'warn',
         titleBn: 'মোবাইল/ব্রাউজার Google পপআপ ব্লক করেছে।',
         titleEn: 'Browser blocked the Google sign-in popup.',
-        fixBn: 'Chrome বা Safari ব্রাউজারে সাইটটি খুলুন অথবা Email/Password সাইনআপ চালু থাকলে সেটি ব্যবহার করুন।',
+        fixBn: 'Chrome বা Safari ব্রাউজারে সাইটটি খুলুন অথবা Email/Password সাইনআপ ব্যবহার করুন।',
         fixEn: 'Open in Chrome/Safari or use Email/Password sign-up.',
       });
     } else if (lower.includes('quota exceeded')) {

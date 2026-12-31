@@ -94,7 +94,7 @@
         "uid": { "type": "string", "maxLength": 128 },
         "username": { "type": "string", "minLength": 1, "maxLength": 48 },
         "displayName": { "type": "string", "maxLength": 80 },
-        "photoUrl": { "type": "string", "maxLength": 1024 },
+        "photoUrl": { "type": "string", "maxLength": 180000 },
         "role": { "type": "string", "enum": ["user", "moderator", "admin", "owner"] },
         "suspended": { "type": "boolean" },
         "xp": { "type": "number" },

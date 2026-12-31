@@ -194,7 +194,7 @@ service cloud.firestore {
         && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
         && data.username is string && data.username.size() >= 1 && data.username.size() <= 48
         && data.displayName is string && data.displayName.size() <= 80
-        && isOptSafeUrl(data, 'photoUrl')
+        && isOptSafeImageUrl(data, 'photoUrl')
         && data.role in ['user', 'moderator', 'admin', 'owner']
         && data.suspended is bool
         && (!('xp' in data) || (data.xp is number && data.xp >= 0 && data.xp <= 100000000))

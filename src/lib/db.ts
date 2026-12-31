@@ -25,6 +25,7 @@ import {
 } from './catalogDefaults';
 import {
   consumePendingDisplayName,
+  consumePendingPhotoUrl,
   db,
   handleFirestoreError,
   isBootstrappedOwnerEmail,
@@ -517,6 +518,7 @@ export async function syncUserProfile(user: User): Promise<{
   };
 
   const pendingName = consumePendingDisplayName(uid);
+  const pendingPhoto = consumePendingPhotoUrl(uid);
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
@@ -531,7 +533,7 @@ export async function syncUserProfile(user: User): Promise<{
         const displayName = (pendingName || user.displayName || email.split('@')[0] || 'Player').slice(0, 80);
         const username = (email.split('@')[0] || 'player').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 48) || 'player';
         const initialRole = isBootstrappedOwner ? 'owner' : 'user';
-        const photoUrl = sanitizeUrlField(user.photoURL ?? '');
+        const photoUrl = sanitizeImageUrlField(pendingPhoto || user.photoURL || '');
         await setDoc(pubRef, {
           uid,
           username,
@@ -560,8 +562,7 @@ export async function syncUserProfile(user: User): Promise<{
         };
       } else {
         publicProfile = pubSnap.data() as UserPublic;
-        // Keep original Google/account profile photo & freshly chosen signup name synced
-        const freshPhoto = sanitizeUrlField(user.photoURL ?? '');
+        const freshPhoto = sanitizeImageUrlField(pendingPhoto || user.photoURL || '');
         const patch: Record<string, unknown> = {};
         if (freshPhoto && !publicProfile.photoUrl) {
           patch.photoUrl = freshPhoto;
@@ -647,7 +648,7 @@ export async function updateOwnPublicProfile(
     await updateDoc(doc(db, 'users', uid), {
       username: updates.username.trim().slice(0, 48) || 'player',
       displayName: updates.displayName.trim().slice(0, 80) || 'Player',
-      photoUrl: sanitizeUrlField(updates.photoUrl),
+      photoUrl: sanitizeImageUrlField(updates.photoUrl),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
